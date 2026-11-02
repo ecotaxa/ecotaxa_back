@@ -1,0 +1,59 @@
+operation_id	subject	scope
+list_projects	ANONYMOUS	OPEN projects only, public fields only (POLICY: PUBLIC no longer listed)
+list_projects	*	projects where the user has a privilege
+list_projects	APP_ADMIN	all projects
+search_projects	ANONYMOUS	OPEN projects only, public fields only (POLICY: PUBLIC no longer listed)
+search_projects	*	projects where the user has a privilege; not_granted=true: non-PRIVATE projects without one
+search_projects	APP_ADMIN	all projects
+project_query	ANONYMOUS	public fields only, no highest_right
+project_query	*	all fields + highest_right
+search_taxa	ANONYMOUS	full search only (short queries return nothing), alphabetical
+search_taxa	*	recent taxa (MRU) for short queries, project taxa ranked first
+system_status	ANONYMOUS	UP! only
+system_status	*	"config keys containing ""appmanager"""
+system_status	APP_ADMIN	full config dump (secrets masked)
+reset_user_password	ANONYMOUS	password reset flow (captcha / token)
+reset_user_password	*	422, nothing done (logged-in users cannot reset)
+project_set_get_stats	*	"TODO: taxo stats of any project, PRIVATE included (""no private information"" per code)"
+project_set_get_column_stats	*	TODO: column stats of any project, no check found
+project_collections	*	TODO: collections of any project, PRIVATE included (no check)
+reclassif_project_stats	*	TODO: reclassification history of any project, PRIVATE included (no check)
+reclassif_stats	*	global reclassification stats for the given taxa
+list_collections	*:Manage	collections where the user manages every project
+list_collections	*	collections are filtered out unless the user manages every project
+search_collections	*:Manage	collections where the user manages every project
+search_collections	*	collections are filtered out unless the user manages every project
+collection_aggregated_projects_properties	*	aggregated properties of any projects; can_be_administered=true only if Manage on all
+get_users	USERS_ADMIN	all users
+get_users	APP_ADMIN	all users
+get_users	*	empty list
+list_jobs	*	own jobs
+list_jobs	APP_ADMIN	all jobs
+list_user_files	*	own files directory
+create_user_file	*	own files directory
+move_user_file	*	own files directory
+post_user_file	*	own files directory
+remove_user_file	*	own files directory
+user_files_upload	*	own files directory
+show_current_user	*	own user record
+get_current_user_prefs	*	own preferences
+set_current_user_prefs	*	own preferences
+get_object_set	ANONYMOUS	OPEN project, validated objects only, at most the 100 lowest object ids (always the same), real total count (POLICY, not in code yet)
+object_query	ANONYMOUS	OPEN project, any object by id (OPEN QUESTION: restrict to the 100 lowest object ids?)
+object_query_history	ANONYMOUS	OPEN project, any object by id (OPEN QUESTION: restrict to the 100 lowest object ids?)
+export_object_set	*:none	OPEN project where the user has no privilege: at most the 100 lowest object ids of that project (POLICY, not in code yet)
+export_object_set	*	all objects
+export_object_set_general	*:none	OPEN project where the user has no privilege: at most the 100 lowest object ids of that project (POLICY, not in code yet)
+export_object_set_general	*	all objects
+export_object_set_summary	*:none	OPEN project where the user has no privilege: at most the 100 lowest object ids of that project (POLICY, not in code yet)
+export_object_set_summary	*	all objects
+export_object_set_backup	*:none	OPEN project where the user has no privilege: at most the 100 lowest object ids of that project (POLICY, not in code yet)
+export_object_set_backup	*	all objects
+GenExport	*:none	OPEN project where the user has no privilege: at most the 100 lowest object ids of that project (POLICY, not in code yet)
+GenExport	*	all objects
+GeneralExport	*:none	OPEN project where the user has no privilege: at most the 100 lowest object ids of that project (POLICY, not in code yet)
+GeneralExport	*	all objects
+SummaryExport	*:none	OPEN project where the user has no privilege: at most the 100 lowest object ids of that project (POLICY, not in code yet)
+SummaryExport	*	all objects
+BackupExport	*:none	OPEN project where the user has no privilege: at most the 100 lowest object ids of that project (POLICY, not in code yet)
+BackupExport	*	all objects
