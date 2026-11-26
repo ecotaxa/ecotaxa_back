@@ -23,20 +23,20 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | call | action | entry points |
 |---|---|---|
 | enforce | ADMINISTRATE | 26 |
-| enforce | ADMINISTRATE_APP | 5 |
+| enforce | ADMINISTRATE_APP | 7 |
 | enforce | ADMINISTRATE_USERS | 11 |
 | enforce | ANNOTATE | 11 |
 | enforce | EXPORT | 4 |
 | enforce | EXPORT_FULL | 2 |
 | enforce | EXPORT\|EXPORT_FULL | 2 |
-| enforce | READ | 22 |
+| enforce | READ | 27 |
 | enforce | READ\|ADMINISTRATE | 1 |
 | none | - | 18 |
-| none (Subject may be anonymous) | - | 13 |
-| require_user | - | 32 |
+| none (Subject may be anonymous) | - | 9 |
+| require_user | - | 33 |
 | require_user + enforce (clone) | ADMINISTRATE (clone source only) | 1 |
 
-**148 entry points** — 8 with a policy change or a TODO.
+**152 entry points** — 3 with a policy change or a TODO.
 
 ## Policy changes and TODOs
 
@@ -44,11 +44,6 @@ Global actions: `require_user` (any active user — includes project and taxon c
 |---|---|---|---|
 | `add_taxon_in_central` | `PUT /taxon/central` | `PROJECT_MANAGER_ANY` | POLICY: was Manage on >= 1 project (CREATE_TAXON) |
 | `add_worms_taxon` | `POST /addworms/` | `PROJECT_MANAGER_ANY` | POLICY: was Manage on >= 1 project (CREATE_TAXON) |
-| `reclassif_project_stats` | `GET /taxa/reclassification_history/{project_id}` | `OPTIONAL_AUTH` | TODO: no check found, decide the rule |
-| `reclassif_stats` | `GET /taxa/reclassification_stats` | `OPTIONAL_AUTH` | TODO: no check found, decide the rule |
-| `project_collections` | `GET /projects/{project_id}/collections` | `OPTIONAL_AUTH` | TODO: no check found, decide the rule |
-| `project_set_get_column_stats` | `GET /project_set/column_stats` | `AUTH_ANY` | TODO: no check found, decide the rule |
-| `project_set_get_stats` | `GET /project_set/taxo_stats` | `OPTIONAL_AUTH` | TODO: no check found, decide the rule |
 | `reset_user_password` | `POST /users/reset_user_password` | `OPTIONAL_AUTH` | TODO: no check found, decide the rule |
 
 ## Entry points
@@ -84,12 +79,14 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `update_samples` | `POST /sample_set/update` | projects (of the parents) | Manage | Manage | Manage | per access level | enforce | same |  |
 | `update_taxonomy_recast` | `PUT /taxo_recast` | projects | Manage | Manage | Manage | per access level | enforce | same |  |
 
-### enforce ADMINISTRATE_APP  (5)
+### enforce ADMINISTRATE_APP  (7)
 
 | operation_id | path | resource | PRIVATE | PUBLIC | OPEN | requirement | mode | change | notes |
 |---|---|---|---|---|---|---|---|---|---|
+| `FilesCleanup` | `JOB FilesCleanupService` | global |  |  |  | app admin | enforce | same |  |
 | `NightlyMaintenance` | `JOB NightlyJobService` | global |  |  |  | app admin | enforce | same |  |
 | `db_direct_query` | `GET /admin/db/query` | global |  |  |  | app admin | enforce | same |  |
+| `files_cleanup` | `GET /admin/files_cleanup` | global |  |  |  | app admin | enforce | same |  |
 | `cleanup_images_1` | `GET /admin/images/cleanup1` | global |  |  |  | app admin | enforce | same |  |
 | `digest_project_images` | `GET /admin/images/{project_id}/digest` | global |  |  |  | app admin | enforce | same |  |
 | `nightly_maintenance` | `GET /admin/nightly` | global |  |  |  | app admin | enforce | same |  |
@@ -149,7 +146,7 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `GeneralExport` | `JOB GeneralProjectExport` | projects | Annotate / Manage | Annotate / Manage | any active user | per access level | enforce | label (export ladder -> EXPORT / EXPORT_FULL) | EXPORT_FULL if with_images |
 | `export_object_set_general` | `POST /object_set/export/general` | projects | Annotate / Manage | Annotate / Manage | any active user | per access level | enforce | label (export ladder -> EXPORT / EXPORT_FULL) | EXPORT_FULL if with_images |
 
-### enforce READ  (22)
+### enforce READ  (27)
 
 | operation_id | path | resource | PRIVATE | PUBLIC | OPEN | requirement | mode | change | notes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -158,10 +155,10 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `list_jobs` | `GET /jobs/` | job |  |  |  | owner or app admin | enforce | same | app admin passes / sees all |
 | `erase_job` | `DELETE /jobs/{job_id}` | job |  |  |  | owner or app admin | enforce | same | app admin passes / sees all |
 | `get_job` | `GET /jobs/{job_id}/` | job |  |  |  | owner or app admin | enforce | same | app admin passes / sees all |
-| `reply_job_question` | `POST /jobs/{job_id}/answer` | job |  |  |  | owner or app admin | enforce | same | app admin passes / sees all |
+| `reply_job_question` | `POST /jobs/{job_id}/answer` | job |  |  |  | owner or app admin | enforce | same |  |
 | `get_job_file` | `GET /jobs/{job_id}/file` | job |  |  |  | owner or app admin | enforce | same | app admin passes / sees all |
 | `get_job_log_file` | `GET /jobs/{job_id}/log` | job |  |  |  | owner or app admin | enforce | same | app admin passes / sees all |
-| `restart_job` | `GET /jobs/{job_id}/restart` | job |  |  |  | owner or app admin | enforce | same | app admin passes / sees all |
+| `restart_job` | `GET /jobs/{job_id}/restart` | job |  |  |  | owner or app admin | enforce | same |  |
 | `object_query` | `GET /object/{object_id}` | project (of the entity) | View | any active user | anyone | per access level | enforce | same |  |
 | `object_query_history` | `GET /object/{object_id}/history` | project (of the entity) | View | any active user | anyone | per access level | enforce | same |  |
 | `query_object_set_parents` | `POST /object_set/parents` | object_set | View | any active user | any active user | per access level | enforce | same |  |
@@ -169,11 +166,16 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `get_object_set_summary` | `POST /object_set/{project_id:int}/summary` | project | View | any active user | anyone | per access level | enforce | same |  |
 | `get_object_set` | `POST /object_set/{project_id}/query` | project | View | any active user | anyone | per access level | enforce | same |  |
 | `process_query` | `GET /process/{process_id}` | project (of the entity) | View | any active user | anyone | per access level | enforce | same |  |
+| `project_set_get_column_stats` | `GET /project_set/column_stats` | projects | View | any active user | any active user | per access level | enforce | same |  |
+| `project_set_get_stats` | `GET /project_set/taxo_stats` | projects | View | any active user | anyone | per access level | enforce | same |  |
 | `project_check` | `GET /projects/{project_id}/check` | project | View | any active user | any active user | per access level | enforce | same |  |
+| `project_collections` | `GET /projects/{project_id}/collections` | project | View | any active user | anyone | per access level | enforce | same |  |
 | `project_stats` | `GET /projects/{project_id}/stats` | project | View | any active user | any active user | per access level | enforce | same |  |
 | `sample_query` | `GET /sample/{sample_id}` | project (of the entity) | View | any active user | anyone | per access level | enforce | same |  |
 | `sample_set_get_stats` | `GET /sample_set/taxo_stats` | projects | View | any active user | anyone | per access level | enforce | same |  |
 | `samples_search` | `GET /samples/search` | projects | View | any active user | anyone | per access level | enforce | same |  |
+| `samples_search_post` | `POST /samples/search` | projects | View | any active user | anyone | per access level | enforce | same |  |
+| `reclassif_project_stats` | `GET /taxa/reclassification_history/{project_id}` | project | View | any active user | anyone | per access level | enforce | same |  |
 | `get_taxonomy_recast` | `GET /taxo_recast` | projects | View | any active user | any active user | per access level | enforce | same |  |
 
 ### enforce READ\|ADMINISTRATE  (1)
@@ -205,16 +207,12 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `get_users_admins` | `GET /users/admins` | none |  |  |  | anyone | enforce | same |  |
 | `get_image` | `GET /vault/{dir_id}/{img_in_dir}` | none |  |  |  | anyone | enforce | same |  |
 
-### none (Subject may be anonymous)  (13)
+### none (Subject may be anonymous)  (9)
 
 | operation_id | path | resource | PRIVATE | PUBLIC | OPEN | requirement | mode | change | notes |
 |---|---|---|---|---|---|---|---|---|---|
-| `project_set_get_stats` | `GET /project_set/taxo_stats` | none |  |  |  | anyone | enforce | TODO: no check found, decide the rule | login only widens the result |
-| `project_collections` | `GET /projects/{project_id}/collections` | none |  |  |  | anyone | enforce | TODO: no check found, decide the rule | login only widens the result |
 | `search_worms_name` | `GET /searchworms/{name}` | none |  |  |  | anyone | enforce | same | login only widens the result |
 | `system_status` | `GET /status` | none |  |  |  | anyone | enforce | same | login only widens the result |
-| `reclassif_project_stats` | `GET /taxa/reclassification_history/{project_id}` | none |  |  |  | anyone | enforce | TODO: no check found, decide the rule | login only widens the result |
-| `reclassif_stats` | `GET /taxa/reclassification_stats` | none |  |  |  | anyone | enforce | TODO: no check found, decide the rule | login only widens the result |
 | `query_taxa` | `GET /taxon/{taxon_id}` | none |  |  |  | anyone | enforce | same | login only widens the result |
 | `query_taxa_usage` | `GET /taxon/{taxon_id}/usage` | none |  |  |  | anyone | enforce | same | login only widens the result |
 | `query_taxa_set` | `GET /taxon_set/query` | none |  |  |  | anyone | enforce | same | login only widens the result |
@@ -223,7 +221,7 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `reset_user_password` | `POST /users/reset_user_password` | none |  |  |  | anyone | enforce | TODO: no check found, decide the rule | login only widens the result |
 | `query_taxa_in_worms` | `GET /worms/{aphia_id}` | none |  |  |  | anyone | enforce | same | login only widens the result |
 
-### require_user  (32)
+### require_user  (33)
 
 | operation_id | path | resource | PRIVATE | PUBLIC | OPEN | requirement | mode | change | notes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -236,11 +234,11 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `classify_auto_object_set` | `POST /object_set/classify_auto` | none |  |  |  | any active user | enforce | same |  |
 | `create_organization` | `POST /organizations/create` | none |  |  |  | any active user | enforce | same |  |
 | `search_edmo_organizations` | `GET /organizations/edmo_search` | none |  |  |  | any active user | enforce | same |  |
-| `project_set_get_column_stats` | `GET /project_set/column_stats` | none |  |  |  | any active user | enforce | TODO: no check found, decide the rule |  |
 | `list_projects` | `GET /projects` | none |  |  |  | any active user | enforce | same | app admin passes / sees all |
 | `search_projects` | `GET /projects/search` | none |  |  |  | any active user | enforce | same | app admin passes / sees all |
 | `project_dump` | `POST /projects/{project_id}/dump` | none |  |  |  | any active user | enforce | same |  |
 | `pull_taxa_update_from_central` | `GET /taxa/pull_from_central` | none |  |  |  | any active user | enforce | same |  |
+| `reclassif_stats` | `GET /taxa/reclassification_stats` | none |  |  |  | any active user | enforce | same |  |
 | `push_taxa_stats_in_central` | `GET /taxa/stats/push_to_central` | none |  |  |  | any active user | enforce | same |  |
 | `taxa_tree_status` | `GET /taxa/status` | none |  |  |  | any active user | enforce | same |  |
 | `search_taxonomy_recast` | `GET /taxo_recast/search` | none |  |  |  | any active user | enforce | same | app admin passes / sees all |
@@ -251,6 +249,7 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `create_user_file` | `POST /user_files/create/` | none |  |  |  | any active user | enforce | same |  |
 | `move_user_file` | `POST /user_files/mv/` | none |  |  |  | any active user | enforce | same |  |
 | `remove_user_file` | `POST /user_files/rm/` | none |  |  |  | any active user | enforce | same |  |
+| `get_unpack_status` | `GET /user_files/unpack_status/{upload_id}` | none |  |  |  | any active user | enforce | same |  |
 | `list_user_files` | `GET /user_files/{sub_path:path}` | none |  |  |  | any active user | enforce | same |  |
 | `show_current_user` | `GET /users/me` | none |  |  |  | any active user | enforce | same | app admin passes / sees all |
 | `get_current_user_prefs` | `GET /users/my_preferences/{project_id}` | none |  |  |  | any active user | enforce | same |  |

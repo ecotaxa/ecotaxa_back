@@ -2,6 +2,7 @@ kind	operation_id	http_method	path	auth_dependency	current_class	call	action	res
 job	BackupExport	JOB	BackupProjectExport	get_current_user	PROJECT_MANAGE	enforce	EXPORT_FULL	projects	per access level	Manage	Manage	any active user	enforce	label (export ladder -> EXPORT / EXPORT_FULL)	
 job	DarwinCoreExport	JOB	DarwinCoreExport	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	projects	per access level	Manage	Manage	Manage	enforce	same	
 job	FileImport	JOB	FileImport	get_current_user	PROJECT_ANNOTATE	enforce	ANNOTATE	project	per access level	Annotate	Annotate	Annotate	enforce	same	
+job	FilesCleanup	JOB	FilesCleanupService	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
 job	GenExport	JOB	ProjectExport	get_current_user	PROJECT_MANAGE	enforce	EXPORT	projects	per access level	Annotate	Annotate	any active user	enforce	label (export ladder -> EXPORT / EXPORT_FULL)	
 job	GeneralExport	JOB	GeneralProjectExport	get_current_user	PROJECT_MANAGE	enforce	EXPORT|EXPORT_FULL	projects	per access level	Annotate / Manage	Annotate / Manage	any active user	enforce	label (export ladder -> EXPORT / EXPORT_FULL)	EXPORT_FULL if with_images
 job	NightlyMaintenance	JOB	NightlyJobService	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
@@ -15,6 +16,7 @@ openid	openid_logout	GET	/logout	none	PUBLIC	none		none	anyone				enforce	same
 rest	list_common_files	GET	/common_files/	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
 rest	activity_monitor	GET	/admin/monitor	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
 rest	create_user_file	POST	/user_files/create/	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
+rest	get_unpack_status	GET	/user_files/unpack_status/{upload_id}	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
 rest	list_user_files	GET	/user_files/{sub_path:path}	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
 rest	move_user_file	POST	/user_files/mv/	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
 rest	post_user_file	POST	/user_files/	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
@@ -31,8 +33,8 @@ rest	query_taxa	GET	/taxon/{taxon_id}	get_optional_current_user	OPTIONAL_AUTH	no
 rest	query_taxa_in_worms	GET	/worms/{aphia_id}	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	same	login only widens the result
 rest	query_taxa_set	GET	/taxon_set/query	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	same	login only widens the result
 rest	query_taxa_usage	GET	/taxon/{taxon_id}/usage	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	same	login only widens the result
-rest	reclassif_project_stats	GET	/taxa/reclassification_history/{project_id}	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	TODO: no check found, decide the rule	login only widens the result
-rest	reclassif_stats	GET	/taxa/reclassification_stats	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	TODO: no check found, decide the rule	login only widens the result
+rest	reclassif_project_stats	GET	/taxa/reclassification_history/{project_id}	get_optional_current_user	PROJECT_VIEW	enforce	READ	project	per access level	View	any active user	anyone	enforce	same	
+rest	reclassif_stats	GET	/taxa/reclassification_stats	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
 rest	search_taxa	GET	/taxon_set/search	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	same	login only widens the result
 rest	search_taxonomy_recast	GET	/taxo_recast/search	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	app admin passes / sees all
 rest	search_worms_name	GET	/searchworms/{name}	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	same	login only widens the result
@@ -41,6 +43,7 @@ rest	update_taxonomy_recast	PUT	/taxo_recast	get_current_user	PROJECT_MANAGE	enf
 rest	wormsification_taxa_set	GET	/taxon_set/wormsification	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	same	login only widens the result
 rest	cleanup_images_1	GET	/admin/images/cleanup1	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
 rest	digest_project_images	GET	/admin/images/{project_id}/digest	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
+rest	files_cleanup	GET	/admin/files_cleanup	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
 rest	nightly_maintenance	GET	/admin/nightly	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
 rest	system_status	GET	/status	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	same	login only widens the result
 rest	acquisition_query	GET	/acquisition/{acquisition_id}	get_optional_current_user	PROJECT_VIEW	enforce	READ	project (of the entity)	per access level	View	any active user	anyone	enforce	same	
@@ -75,8 +78,8 @@ rest	get_job	GET	/jobs/{job_id}/	get_current_user	AUTH_ANY	enforce	READ	job	owne
 rest	get_job_file	GET	/jobs/{job_id}/file	get_current_user	AUTH_ANY	enforce	READ	job	owner or app admin				enforce	same	app admin passes / sees all
 rest	get_job_log_file	GET	/jobs/{job_id}/log	get_current_user	AUTH_ANY	enforce	READ	job	owner or app admin				enforce	same	app admin passes / sees all
 rest	list_jobs	GET	/jobs/	get_current_user	AUTH_ANY	enforce	READ	job	owner or app admin				enforce	same	app admin passes / sees all
-rest	reply_job_question	POST	/jobs/{job_id}/answer	get_current_user	AUTH_ANY	enforce	READ	job	owner or app admin				enforce	same	app admin passes / sees all
-rest	restart_job	GET	/jobs/{job_id}/restart	get_current_user	AUTH_ANY	enforce	READ	job	owner or app admin				enforce	same	app admin passes / sees all
+rest	reply_job_question	POST	/jobs/{job_id}/answer	get_current_user	AUTH_ANY	enforce	READ	job	owner or app admin				enforce	same	
+rest	restart_job	GET	/jobs/{job_id}/restart	get_current_user	AUTH_ANY	enforce	READ	job	owner or app admin				enforce	same	
 rest	do_nothing	GET	/noop	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
 rest	get_migrated_ids	GET	/migrated_ids	none	PUBLIC	none		none	anyone				enforce	same	
 rest	query_ml_models	GET	/ml_models	none	PUBLIC	none		none	anyone				enforce	same	
@@ -115,14 +118,14 @@ rest	import_file	POST	/file_import/{project_id}	get_current_user	PROJECT_ANNOTAT
 rest	list_projects	GET	/projects	get_optional_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	app admin passes / sees all
 rest	patch_project	PATCH	/projects/{project_id}	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	app admin passes / sees all
 rest	project_check	GET	/projects/{project_id}/check	get_current_user	PROJECT_VIEW	enforce	READ	project	per access level	View	any active user	any active user	enforce	same	
-rest	project_collections	GET	/projects/{project_id}/collections	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	TODO: no check found, decide the rule	login only widens the result
+rest	project_collections	GET	/projects/{project_id}/collections	get_optional_current_user	PROJECT_VIEW	enforce	READ	project	per access level	View	any active user	anyone	enforce	same	
 rest	project_dump	POST	/projects/{project_id}/dump	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	same	
 rest	project_merge	POST	/projects/{project_id}/merge	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	ADMINISTRATE on target and on source project
 rest	project_query	GET	/projects/{project_id}	get_optional_current_user	PROJECT_VIEW	enforce	READ|ADMINISTRATE	project	per access level	View / Manage	any active user / Manage	anyone / Manage	enforce	same	ADMINISTRATE only if the request asks to manage/update; app admin passes / sees all
 rest	project_recompute_geography	POST	/projects/{project_id}/recompute_geo	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	
 rest	project_recompute_sunpos	POST	/projects/{project_id}/recompute_sunpos	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	
-rest	project_set_get_column_stats	GET	/project_set/column_stats	get_current_user	AUTH_ANY	require_user		none	any active user				enforce	TODO: no check found, decide the rule	
-rest	project_set_get_stats	GET	/project_set/taxo_stats	get_optional_current_user	OPTIONAL_AUTH	none (Subject may be anonymous)		none	anyone				enforce	TODO: no check found, decide the rule	login only widens the result
+rest	project_set_get_column_stats	GET	/project_set/column_stats	get_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	any active user	enforce	same	
+rest	project_set_get_stats	GET	/project_set/taxo_stats	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
 rest	project_set_get_user_stats	GET	/project_set/user_stats	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	projects	per access level	Manage	Manage	Manage	enforce	same	
 rest	project_stats	GET	/projects/{project_id}/stats	get_current_user	PROJECT_VIEW	enforce	READ	project	per access level	View	any active user	any active user	enforce	same	
 rest	project_subset	POST	/projects/{project_id}/subset	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	READ on source + ADMINISTRATE on destination project
@@ -133,6 +136,7 @@ rest	update_project	PUT	/projects/{project_id}	get_current_user	PROJECT_MANAGE	e
 rest	sample_query	GET	/sample/{sample_id}	get_optional_current_user	PROJECT_VIEW	enforce	READ	project (of the entity)	per access level	View	any active user	anyone	enforce	same	
 rest	sample_set_get_stats	GET	/sample_set/taxo_stats	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
 rest	samples_search	GET	/samples/search	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
+rest	samples_search_post	POST	/samples/search	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
 rest	update_samples	POST	/sample_set/update	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	projects (of the parents)	per access level	Manage	Manage	Manage	enforce	same	
 rest	activate_user	POST	/users/activate/{user_id}/{status}	get_optional_current_user	USERS_ADMIN	enforce	ADMINISTRATE_USERS	global	users admin or app admin				enforce	same	
 rest	create_user	POST	/users/create	get_optional_current_user	USERS_ADMIN	enforce	ADMINISTRATE_USERS	global	users admin or app admin				enforce	same	
