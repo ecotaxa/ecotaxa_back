@@ -43,6 +43,7 @@ from BO.User import (
 )
 from DB.Acquisition import Acquisition
 from DB.Collection import CollectionProject, Collection
+from DB.Image import Image
 from DB.Object import (
     VALIDATED_CLASSIF_QUAL,
     PREDICTED_CLASSIF_QUAL,
@@ -65,7 +66,7 @@ from DB.ProjectVariables import KNOWN_PROJECT_VARS
 from DB.Sample import Sample
 from DB.User import Role, User, UserStatus, Organization
 from DB.User import UserIDT, UserIDListT
-from DB.helpers import Session, Result
+from DB.helpers import Session, Result, SQL
 from DB.helpers.Bean import Bean
 from DB.helpers.Core import select
 from DB.helpers.Direct import text
@@ -189,6 +190,7 @@ class FieldsList(object):
         return [
             "status",
             "cnn_network_id",
+            "cnn_image_position",
             "formulae",
             "rf_models_used",
             "classifsettings",
@@ -249,6 +251,7 @@ class FieldsList(object):
                 "comments",
                 "rf_models_used",
                 "cnn_network_id",
+                "cnn_image_position",
                 "formulae",
                 "highest_right",
             ]
@@ -500,15 +503,23 @@ class ProjectBO(object):
         viewers: List[Any],
         access: Optional[str],
         formulae: Optional[str],
+        cnn_image_position: Optional[int] = None,
     ):
         assert contact is not None, "A valid Contact is needed."
         proj_id = self._project.projid
         # strip title
         title = title.strip()
         assert instrument is not None, "Project update: A valid Instrument is needed."
+        if (
+            cnn_image_position is not None
+            and cnn_image_position != self._project.cnn_image_position
+        ):
+            self.validate_cnn_image_position(session, cnn_image_position)
         # Field reflexes
-        if cnn_network_id != self._project.cnn_network_id:
-            # Delete CNN features, which depend on the CNN network
+        if cnn_network_id != self._project.cnn_network_id or (
+            cnn_image_position or 1
+        ) != (self._project.cnn_image_position or 1):
+            # Delete CNN features, which depend on the CNN network and image position
             DeepFeatures.delete_all(session, proj_id)
         # Fields update
         self._project.instrument_id = instrument
@@ -518,6 +529,7 @@ class ProjectBO(object):
         self._project.classiffieldlist = classiffieldlist
         self._project.popoverfieldlist = popoverfieldlist
         self._project.cnn_network_id = cnn_network_id
+        self._project.cnn_image_position = cnn_image_position
         self._project.comments = comments
         self._project.access = access if access is not None else AccessLevelEnum.OPEN
         self._project.formulae = json.loads(formulae) if formulae is not None else None
@@ -586,6 +598,21 @@ class ProjectBO(object):
                     # Delete CNN features, which depend on the CNN network
                     DeepFeatures.delete_all(session, projid)
                 self._project.cnn_network_id = projectreq.cnn_network_id
+            elif modelfield == "cnn_image_position":
+                if (
+                    projectreq.cnn_image_position is not None
+                    and projectreq.cnn_image_position
+                    != self._project.cnn_image_position
+                ):
+                    self.validate_cnn_image_position(
+                        session, projectreq.cnn_image_position
+                    )
+                if (projectreq.cnn_image_position or 1) != (
+                    self._project.cnn_image_position or 1
+                ):
+                    # Delete CNN features, which depend on the image position
+                    DeepFeatures.delete_all(session, projid)
+                self._project.cnn_image_position = projectreq.cnn_image_position
             elif modelfield == "access":
                 self._project.access = projectreq.access
             elif modelfield == "formulae":
@@ -640,41 +667,68 @@ class ProjectBO(object):
                         session.add(projectpriv)
         session.commit()
 
+    def validate_cnn_image_position(
+        self, session: Session, cnn_image_position: int
+    ) -> None:
+        """
+        Ensure every object in the project has at least `cnn_image_position` images.
+        """
+        proj_id = self._project.projid
+        non_compliant_subq = (
+            select(ObjectHeader.objid)
+            .join(Acquisition, Acquisition.acquisid == ObjectHeader.acquisid)
+            .join(Sample, Sample.sampleid == Acquisition.acq_sample_id)
+            .outerjoin(Image, Image.objid == ObjectHeader.objid)
+            .where(
+                ObjectHeader.objid.op("<@")(func.obj_in_prj(proj_id)),
+                Acquisition.acquisid.op("<@")(func.acq_in_prj(proj_id)),
+                Sample.projid == proj_id,
+            )
+            .group_by(ObjectHeader.objid)
+            .having(func.count(Image.imgid) < cnn_image_position)
+            .subquery()
+        )
+        non_compliant_count = session.execute(
+            select(func.count()).select_from(non_compliant_subq)
+        ).scalar_one()
+        assert non_compliant_count == 0, (
+            f"Cannot set cnn_image_position to {cnn_image_position}: "
+            f"{non_compliant_count} object(s) have fewer than {cnn_image_position} image(s)."
+        )
+
     def get_all_num_columns_values(self, session: Session):
         """
         Get all numerical free fields values for all objects in a project.
         """
-        from DB.helpers.ORM import MetaData
-
-        metadata = MetaData()
-        # TODO: Cache in a member
         mappings = ProjectMapping().load_from_project(self._project)
-        num_fields_cols = set(
-            [
-                col
-                for col in mappings.object_mappings.tsv_cols_to_real.values()
-                if col[0] == "n"
-            ]
-        )
+        num_fields_cols = {
+            col
+            for col in mappings.object_mappings.tsv_cols_to_real.values()
+            if col[0] == "n"
+        }
         obj_fields_tbl = minimal_table_of(
-            metadata, ObjectFields, num_fields_cols, exact_floats=True
+            ObjectFields, num_fields_cols, exact_floats=True
         )
-        qry = session.query(Project)
         qry = (
-            qry.join(Project.all_samples)
+            select(Acquisition.acquisid, Acquisition.orig_id, obj_fields_tbl)
+            .select_from(Project)
+            .join(Project.all_samples)
             .join(Sample.all_acquisitions)
             .join(Acquisition.all_objects)
+            .join(obj_fields_tbl, ObjectHeader.objid == obj_fields_tbl.c.objfid)
+            .where(Project.projid == self._project.projid)
+            .order_by(Acquisition.acquisid)
         )
-        qry = qry.join(obj_fields_tbl, ObjectHeader.objid == obj_fields_tbl.c.objfid)
-        qry = qry.filter(Project.projid == self._project.projid)
-        qry = qry.order_by(Acquisition.acquisid)
-        qry = qry.with_entities(
-            Acquisition.acquisid, Acquisition.orig_id, obj_fields_tbl
-        )
-        return qry.all()
+        return session.execute(qry).all()
 
     @staticmethod
     def update_taxo_stats(session: Session, projid: int):
+        sql = text(
+            f"""
+        SELECT 1 FROM projects WHERE projid = :prjid FOR NO KEY UPDATE;
+         """
+        )  # Prevent simultaneous updates from e.g. jobs without blocking child FK checks
+        session.execute(sql, {"prjid": projid})
         sql = text(f"""
         DELETE FROM projects_taxo_stat pts
          WHERE pts.projid = :prjid;
@@ -949,9 +1003,15 @@ class ProjectBO(object):
             sql_params["window_size"] = window_size
 
         with CodeTimer("Projects.projects_for_user query (ids):", logger):
-            res: Result = session.execute(text(sql), sql_params)
+            res: Result = session.execute(
+                text(sql).execution_options(
+                    stream_results=True,
+                    max_row_buffer=SQL.DB_CHUNK_SIZE * 40,  # 1 column
+                ),
+                sql_params,
+            )
             # single-element tuple :( DBAPI
-            ret = [an_id for an_id, in res.fetchall()]
+            ret = [an_id for an_id, in res]
         return ret
 
     @staticmethod
@@ -1171,6 +1231,7 @@ class ProjectBO(object):
             Sample,
             and_(Sample.sampleid == Acquisition.acq_sample_id, Sample.projid == prj_id),
         )
+        qry = qry.yield_per(SQL.DB_CHUNK_SIZE * 40)  # 1 column
         return [an_id for an_id, in qry]
 
     @classmethod
@@ -1182,11 +1243,19 @@ class ProjectBO(object):
         Instead, apply deltas because in this context we know them.
         TODO: All SQL to SQLAlchemy form
         """
-        needed_ids = list(collated_changes.keys())
+        needed_ids = sorted(collated_changes.keys())
+        # Lock project first (same order as update_taxo_stats) to prevent deadlocks
+        # and serialize with full stats recomputations
+        prj_sql = """SELECT 1
+                       FROM projects
+                      WHERE projid = :prjid
+                     FOR NO KEY UPDATE"""
+        session.execute(text(prj_sql), {"prjid": prj_id})
         # Lock taxo lines to prevent re-entering, during validation it's often a handful of them.
         pts_sql = """SELECT id
                        FROM taxonomy
                       WHERE id = ANY(:ids)
+                      ORDER BY id
                      FOR NO KEY UPDATE
         """
         session.execute(text(pts_sql), {"ids": needed_ids})
@@ -1195,9 +1264,10 @@ class ProjectBO(object):
                        FROM projects_taxo_stat
                       WHERE projid = :prj
                         AND id = ANY(:ids)
+                      ORDER BY id
                      FOR NO KEY UPDATE"""
         res = session.execute(text(pts_sql), {"prj": prj_id, "ids": needed_ids})
-        ids_in_db = {classif_id: nbr for (classif_id, nbr) in res.fetchall()}
+        ids_in_db = {classif_id: nbr for (classif_id, nbr) in res}
         ids_not_in_db = set(needed_ids).difference(ids_in_db.keys())
         if len(ids_not_in_db) > 0:
             # Insert rows for missing IDs
@@ -1265,6 +1335,7 @@ class ProjectBO(object):
             Sample,
             and_(Sample.sampleid == Acquisition.acq_sample_id, Sample.projid == prj_id),
         )
+        # qry = qry.yield_per(SQL.DB_CHUNK_SIZE) # Cannot use cursor and commit every chunk
         ret = 0
         cache: Dict[typing.Tuple[Any], str] = {}
         for a_line in qry:

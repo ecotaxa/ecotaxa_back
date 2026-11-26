@@ -34,6 +34,7 @@ from starlette.responses import Response, JSONResponse
 from starlette.status import HTTP_403_FORBIDDEN, HTTP_204_NO_CONTENT
 
 from helpers.AppConfig import Config
+from helpers.DevMode import is_dev_mode
 from .starlette import status, PlainTextResponse
 
 
@@ -145,9 +146,7 @@ def adapt_openapi_31_to_30(d: dict):  # pragma: no cover
 
 # In a development environment, dump the API definition at each run
 def dump_openapi(app: FastAPI, main_path: str):  # pragma: no cover
-    import sys
-
-    if "uvicorn" not in sys.argv:
+    if not is_dev_mode():
         return  # It's not dev
     import json
     from pathlib import Path
@@ -257,18 +256,6 @@ def build_serializer(salt: bytes = FLASK_SALT) -> URLSafeTimedSerializer:
     return _serializers[salt]
 
 
-def access_ttl() -> int:
-    return int(Config().get_cnf("ACCESS_TOKEN_TTL") or 3600)
-
-
-def refresh_ttl() -> int:
-    return int(Config().get_cnf("REFRESH_TOKEN_TTL") or MAX_TOKEN_AGE)
-
-
-def legacy_tokens_on() -> bool:
-    return (Config().get_cnf("LEGACY_TOKENS") or "on") == "on"
-
-
 def issue_access_token(user_id: int) -> str:
     return build_serializer(ACCESS_SALT).dumps({"user_id": user_id})
 
@@ -290,12 +277,14 @@ def _get_current_user(token, source: Optional[str] = None) -> int:  # pragma: no
     Not reasonable to test automatically, so excluded from code coverage measurement.
     """
     try:
-        payload = build_serializer(ACCESS_SALT).loads(token, max_age=access_ttl())
+        payload = build_serializer(ACCESS_SALT).loads(
+            token, max_age=Config().get_access_token_ttl()
+        )
         ret = _user_id_from(payload, ("user_id",))
     except (SignatureExpired, BadSignature):
         # recent Flask sets _user_id, legacy /login sets user_id
         keys: Tuple[str, ...] = ("_user_id", "user_id")
-        if not legacy_tokens_on() and source != "cookie":
+        if not Config().get_legacy_tokens_on() and source != "cookie":
             keys = ("_user_id",)
         try:
             payload = build_serializer().loads(token, max_age=MAX_TOKEN_AGE)
@@ -473,9 +462,19 @@ def regular_mem_cleanup():
         last_mem_cleanup = now
 
 
+_libc: Optional[ctypes.CDLL]
+try:
+    _libc = ctypes.CDLL("libc.so.6")
+    _libc.malloc_trim.argtypes = [ctypes.c_size_t]
+    _libc.malloc_trim.restype = ctypes.c_int
+except OSError:
+    _libc = None
+
+
 def _trim_memory() -> int:
-    libc = ctypes.CDLL("libc.so.6")
-    return libc.malloc_trim(0)
+    if _libc is not None:
+        return _libc.malloc_trim(0)
+    return 0
 
 
 class SuppressNoResponseReturnedMiddleware(BaseHTTPMiddleware):

@@ -129,6 +129,14 @@ class JobBO(object):
 
     def archive(self) -> None:
         """Put the job in archival space, negative ids"""
+        if self._job.state in (DBJobStateEnum.Pending, DBJobStateEnum.Asking):
+            current_state = (
+                self._job.state.value
+                if isinstance(self._job.state, DBJobStateEnum)
+                else self._job.state
+            )
+            self._job.state = DBJobStateEnum.Finished
+            self._job.progress_msg = f"Cleaned {current_state} by user"
         self._job.id = -self._job.id
 
     def __enter__(self):
@@ -136,8 +144,15 @@ class JobBO(object):
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self._session.commit()
-        self._session = None
+        if self._session is None:
+            return
+        try:
+            if exc_type is not None:
+                self._session.rollback()
+            else:
+                self._session.commit()
+        finally:
+            self._session = None
 
     @classmethod
     def create_job(cls, user_id: UserIDT, job_type: str, args: Dict) -> Job:

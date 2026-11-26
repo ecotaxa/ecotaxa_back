@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Tuple, List, Any, Dict, Optional
 
-from BG_operations.JobScheduler import JobScheduler
+from BG_operations.JobsManager import JobsManager
 from BO.Job import JobBO
 from BO.Rights import RightsBO, NOT_FOUND, NOT_AUTHORIZED
 from DB.Job import JobIDT, DBJobStateEnum, Job
@@ -71,17 +71,21 @@ class JobCRUDService(Service):
         """
         Return a single job BO, from DB, by its id.
         """
-        # Sanity & security checks
+        # Sanity & security checks before acquiring the FOR UPDATE row lock
+        ro_job = self.ro_session.get(Job, job_id)
+        assert ro_job is not None, NOT_FOUND
+        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        is_admin = current_user.has_role(Role.APP_ADMINISTRATOR)
+        assert (ro_job.owner_id == current_user_id) or is_admin, NOT_AUTHORIZED
+
         try:
             job = JobBO.get_for_update(self.session, job_id)
         except ValueError:
             assert False, NOT_FOUND
-        # current_user = self.ro_session.get(User,current_user_id)
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
-        # assert current_user is not None
-        assert (job.owner_id == current_user_id) or (
-            current_user.has_role(Role.APP_ADMINISTRATOR)
-        ), NOT_AUTHORIZED
+        if not ((job.owner_id == current_user_id) or is_admin):
+            self.session.rollback()
+            job._session = None
+            assert False, NOT_AUTHORIZED
         return job
 
     def get_file(
@@ -100,7 +104,7 @@ class JobCRUDService(Service):
             job_bo.type,
             job_id,
         )
-        with JobScheduler.instantiate(sce_class, job_bo) as sce:
+        with JobsManager.instantiate(sce_class, job_bo) as sce:
             out_file_name = sce.PRODUCED_FILE_NAME
             assert out_file_name is not None
         # ...and the file in its temp directory
@@ -153,15 +157,13 @@ class JobCRUDService(Service):
             if job_bo.state in (
                 DBJobStateEnum.Finished,
                 DBJobStateEnum.Error,
+                DBJobStateEnum.Pending,
+                DBJobStateEnum.Asking,
             ):
                 # TODO: Set the job to a state e.g. Trashed and erase in background, better for responsiveness
                 temp_for_job.archive_for(job_id, {JobServiceBase.JOB_LOG_FILE_NAME})
                 job_bo.archive()
-            elif job_bo.state in (
-                DBJobStateEnum.Running,
-                DBJobStateEnum.Pending,
-                DBJobStateEnum.Asking,
-            ):
+            elif job_bo.state in (DBJobStateEnum.Starting, DBJobStateEnum.Running):
                 # Set the status in DB immediately before anything else
                 job_bo.state = DBJobStateEnum.Error
                 job_bo.progress_msg = JobBO.KILLED_MESSAGE

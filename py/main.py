@@ -4,6 +4,7 @@
 #
 # Based on https://fastapi.tiangolo.com/
 #
+import asyncio
 import os
 import re
 import time
@@ -52,6 +53,7 @@ from API_models.crud import (
     CreateCollectionReq,
     CollectionReq,
     SampleModel,
+    SamplesSearchReq,
     JobModel,
     BulkUpdateReq,
     CreateProjectReq,
@@ -71,8 +73,12 @@ from API_models.exports import (
     SummaryExportReq,
     BackupExportReq,
 )
-from API_models.filesystem import DirectoryModel
-from API_models.filters import Optional, ProjectFilters, ProjectFiltersDict
+from API_models.filesystem import DirectoryModel, UnpackStatusModel
+from API_models.filters import (
+    Optional,
+    ProjectFilters,
+    ProjectFiltersDict,
+)
 from API_models.helpers.Introspect import plain_columns
 from API_models.imports import ImportReq, SimpleImportRsp, SimpleImportReq, ImportRsp
 from API_models.login import LoginReq, TokenRsp, RefreshReq
@@ -145,6 +151,7 @@ from API_operations.TaxonomyService import TaxonomyService
 from API_operations.Tokens import RefreshTokenService
 from API_operations.UserFilesFolder import UserFilesFolderService
 from API_operations.admin.Database import DatabaseService
+from API_operations.admin.FilesCleanup import FilesCleanupService
 from API_operations.admin.ImageManager import ImageManagerService
 from API_operations.admin.NightlyJob import NightlyJobService
 from API_operations.exports.DarwinCore import DarwinCoreExport
@@ -156,7 +163,8 @@ from API_operations.exports.ForProject import (
 )
 from API_operations.imports.Import import FileImport
 from API_operations.imports.SimpleImport import SimpleImport
-from BG_operations.JobScheduler import JobScheduler
+from BG_operations.BackgroundWorker import BackgroundWorker
+from BG_operations.ResourceCleaner import ResourceCleaner
 from BO.Classification import HistoricalClassification, ClassifIDT
 from BO.Collection import (
     CollectionBO,
@@ -164,7 +172,6 @@ from BO.Collection import (
 )
 from BO.ColumnUpdate import ColUpdateList
 from BO.Job import JobBO
-from BO.Object import ObjectBO
 from BO.Project import ProjectBO, ProjectUserStats
 from BO.ProjectSet import ProjectSetColumnStats
 from BO.Sample import SampleTaxoStats
@@ -177,7 +184,11 @@ from DB.ProjectPrivilege import ProjectPrivilege
 from DB.Sample import Sample
 from DB.TaxoRecast import RecastOperation
 from DB.User import GuestIDT, OrganizationIDT, User, UserIDT
+from FS.Unpack import UnpackStatus
+from FS.UserFilesDir import sweep_stale_unpacks
 from helpers.AppConfig import Config
+from helpers.CustomException import ServiceUnavailableException
+from helpers.DevMode import is_dev_mode
 from helpers.DynamicLogs import get_logger, get_api_logger, MONITOR_LOG_PATH
 from helpers.fastApiUtils import (
     internal_server_error_handler,
@@ -187,8 +198,8 @@ from helpers.fastApiUtils import (
     get_optional_current_user,
     MyORJSONResponse,
     ValidityThrower,
-    regular_mem_cleanup,
 )
+from helpers.httpexception import DETAIL_UNKNOWN_ERROR
 from helpers.login import LoginService
 from helpers.pydantic import sort_and_prune
 
@@ -204,7 +215,7 @@ api_logger = get_api_logger()
 
 app = FastAPI(
     title="EcoTaxa",
-    version="0.0.54",
+    version="0.0.58",
     # openapi URL as seen from navigator, this is included when /docs is required
     # which serves swagger-ui JS app. Stay in /api sub-path.
     openapi_url="/api/openapi.json",
@@ -220,7 +231,7 @@ app = FastAPI(
 init_openid()
 
 app.include_router(openid_router)
-app.include_router(openid_router, prefix="/api")
+app.include_router(openid_router, prefix="/api", include_in_schema=False)
 
 app.add_middleware(
     SessionMiddleware,
@@ -1104,7 +1115,7 @@ def list_collections(
         examples=["*default,fieldlist"],
     ),  # TODO: Unused param
     current_user: int = Depends(get_current_user),
-) -> List[CollectionBO]:
+) -> List[CollectionModel]:
     """
     **Search for collections.**
 
@@ -1113,7 +1124,7 @@ def list_collections(
     with CollectionsService() as sce:
         with RightsThrower():
             matching_collections = sce.list(current_user, collection_ids)
-    return matching_collections
+        return [CollectionModel.model_validate(c) for c in matching_collections]
 
 
 @app_router.get(
@@ -1136,7 +1147,7 @@ def search_collections(
         examples=["*default,fieldlist"],
     ),
     current_user: int = Depends(get_current_user),
-) -> List[CollectionBO]:
+) -> List[CollectionModel]:
     """
     **Search for collections.**
 
@@ -1145,7 +1156,7 @@ def search_collections(
     with CollectionsService() as sce:
         with RightsThrower():
             matching_collections = sce.search(current_user, title)
-    return matching_collections
+        return [CollectionModel.model_validate(c) for c in matching_collections]
 
 
 @app_router.get(
@@ -1161,7 +1172,7 @@ def collection_by_title(
         description="Search by **exact** title.",
         examples=["My collection"],
     )
-) -> CollectionBO:
+) -> CollectionModel:
     """
     Return the **single collection with this title**.
 
@@ -1172,7 +1183,7 @@ def collection_by_title(
     with CollectionsService() as sce:
         with RightsThrower():
             matching_collection = sce.query_by_title(q)
-    return matching_collection
+        return CollectionModel.model_validate(matching_collection)
 
 
 @app_router.get(
@@ -1188,7 +1199,7 @@ def collection_by_short_title(
         description="Search by **exact** short title.",
         examples=["My coll"],
     )
-) -> CollectionBO:
+) -> CollectionModel:
     """
     Return the **single collection with this short title**.
 
@@ -1199,7 +1210,7 @@ def collection_by_short_title(
     with CollectionsService() as sce:
         with RightsThrower():
             matching_collection = sce.query_by_short_title(q)
-    return matching_collection
+        return CollectionModel.model_validate(matching_collection)
 
 
 @app_router.get(
@@ -1246,7 +1257,7 @@ def get_collection(
         examples=[1],
     ),
     current_user: int = Depends(get_current_user),
-) -> CollectionBO:
+) -> CollectionModel:
     """
     Returns **information about the collection** corresponding to the given id.
 
@@ -1259,7 +1270,7 @@ def get_collection(
             )
         if present_collection is None:
             raise HTTPException(status_code=404, detail="Collection not found")
-        return present_collection
+        return CollectionModel.model_validate(present_collection)
 
 
 @app_router.put(
@@ -1465,10 +1476,10 @@ def list_projects(
             window_start=window_start or 0,
             window_size=window_size or 0,
         )
-    # Pagination and sorting on genuine columns already happened in SQL above.
-    # This only covers derived/computed order fields that SQL can't sort on.
-    ret = sort_and_prune(ret, order_field, project_model_columns)
-    return MyORJSONResponse(ret)
+        # Pagination and sorting on genuine columns already happened in SQL above.
+        # This only covers derived/computed order fields that SQL can't sort on.
+        ret = sort_and_prune(ret, order_field, project_model_columns)
+        return MyORJSONResponse(ret)
 
 
 @app_router.get(
@@ -1562,10 +1573,10 @@ def search_projects(
             window_start=window_start,
             window_size=window_size,
         )
-    # Pagination and sorting on genuine columns already happened in SQL above.
-    # This only covers derived/computed order fields that SQL can't sort on.
-    ret = sort_and_prune(ret, order_field, project_model_columns)
-    return MyORJSONResponse(ret)
+        # Pagination and sorting on genuine columns already happened in SQL above.
+        # This only covers derived/computed order fields that SQL can't sort on.
+        ret = sort_and_prune(ret, order_field, project_model_columns)
+        return MyORJSONResponse(ret)
 
 
 @app_router.post(
@@ -1638,7 +1649,7 @@ def project_query(
         examples=[False],
     ),
     current_user: Optional[int] = Depends(get_optional_current_user),
-) -> ProjectBO:
+) -> ProjectModel:
     """
     **Returns project** if it exists for current user, eventually for managing it.
     """
@@ -1646,7 +1657,7 @@ def project_query(
         for_managing = bool(for_managing)
         with RightsThrower():
             ret = sce.query(current_user, project_id, for_managing, for_update=False)
-        return ret
+        return ProjectModel.model_validate(ret)
 
 
 @app_router.get(
@@ -2247,7 +2258,42 @@ def samples_search(
 ) -> List[SampleModel]:
     """
     **Search for samples.**
+
+    For long project lists, which could exceed URL length limits, use POST on the same path
+    with the same parameters in a JSON body.
     """
+    return _samples_search(current_user, project_ids, id_pattern)
+
+
+@app_router.post(
+    "/samples/search",
+    operation_id="samples_search_post",
+    tags=["samples"],
+    response_model=List[SampleModel],
+)
+def samples_search_post(
+    request: Request,
+    req: SamplesSearchReq = Body(...),
+    current_user: Optional[int] = Depends(get_optional_current_user),
+) -> List[SampleModel]:
+    """
+    **Search for samples**, parameters in the JSON body.
+
+    Same as GET /samples/search, for long project lists which could exceed URL length limits.
+
+    `project_ids` and `id_pattern` must be in the body only: also sending one of them in the query string
+    is refused with a 422 error.
+    """
+    for a_param in ("project_ids", "id_pattern"):
+        _refuse_in_both(
+            "samples search", a_param, a_param in request.query_params, True
+        )
+    return _samples_search(current_user, req.project_ids, req.id_pattern)
+
+
+def _samples_search(
+    current_user: Optional[int], project_ids: str, id_pattern: str
+) -> List[SampleModel]:
     with SamplesService() as sce:
         proj_ids = _split_num_list(project_ids)
         with RightsThrower():
@@ -2563,6 +2609,9 @@ def get_object_set(
 
 Specify the needed object (and ancillary entities) fields.
 
+May instead be sent as `fields` in the JSON body, useful for long lists which could exceed URL length limits.
+Sending it in both the query string and the body is refused with a 422 error.
+
 It follows the naming convention 'prefix.field' : Prefix is either 'obj' for main object, 'fre' for free fields, 'img' for the visible image.
 
 The column obj.imgcount contains the total count of images for the object.
@@ -2617,11 +2666,26 @@ Allows to return only a slice of the result, by returning a _maximum_ of window_
 If no **unique order** is specified, the result can vary for same call and conditions.""",
         examples=["100"],
     ),
+    img_order: int = Query(
+        default=1,
+        ge=1,
+        title="Image position",
+        description="""
+Selects which image to return for each object, by order of increasing `imgrank`.
+`1` (the default) returns the first/visible image, `2` the second one, and so on.
+When `img.` fields are requested, objects with fewer than `img_order` images are omitted from the result.""",
+        examples=["1"],
+    ),
     current_user: Optional[int] = Depends(get_optional_current_user),
 ) -> MyORJSONResponse:
     """
     Returns **filtered object Ids** for the given project.
     """
+    _refuse_in_both(
+        "object_set query", "fields", fields is not None, filters.fields is not None
+    )
+    if filters.fields is not None:
+        fields = filters.fields
     return_fields = None
     if fields is not None:
         return_fields = fields.split(",")
@@ -2638,6 +2702,7 @@ If no **unique order** is specified, the result can vary for same call and condi
                 order_field,
                 window_start,
                 window_size,
+                img_order,
             )
     rsp.total_ids = total
     rsp.object_ids = [with_p[0] for with_p in obj_with_parents]
@@ -2646,13 +2711,14 @@ If no **unique order** is specified, the result can vary for same call and condi
     rsp.project_ids = [with_p[3] for with_p in obj_with_parents]
     rsp.details = details
     api_logger.info(
-        "ObjectSetQuery(prj=%s, flt=%s, ord=%s, ret=%s, winf=%s, wint=%s, seen_ms=%.2f)",
+        "ObjectSetQuery(prj=%s, flt=%s, ord=%s, ret=%s, winf=%s, wint=%s, imgrank=%s, seen_ms=%.2f)",
         project_id,
         filters.min_base(),
         repr(order_field),
         return_fields,
         window_start,
         window_size,
+        img_order,
         (time.time() - before) * 1000,
     )
     # Serialize
@@ -3139,7 +3205,7 @@ def object_query(
         ..., description="Internal, the unique numeric id of this object.", examples=[1]
     ),
     current_user: Optional[int] = Depends(get_optional_current_user),
-) -> ObjectBO:
+) -> ObjectModel:
     """
     Returns **information about the object** corresponding to the given id.
 
@@ -3150,7 +3216,7 @@ def object_query(
             ret = sce.query(current_user, object_id)
         if ret is None:
             raise HTTPException(status_code=404, detail="Object not found")
-        return ret
+        return ObjectModel.model_validate(ret)
 
 
 @app_router.get(
@@ -3850,6 +3916,24 @@ def nightly_maintenance(current_user: int = Depends(get_current_user)) -> int:
 
 
 @app_router.get(
+    "/admin/files_cleanup",
+    operation_id="files_cleanup",
+    tags=["WIP"],
+    include_in_schema=False,
+    response_model=int,
+)
+def files_cleanup(
+    older_than: Optional[int] = Query(default=None, ge=1),
+    current_user: int = Depends(get_current_user),
+) -> int:
+    """Clean up old user files and temporary uploads."""
+    with FilesCleanupService() as sce:
+        with RightsThrower():
+            ret: int = sce.run(current_user, older_than)
+    return ret
+
+
+@app_router.get(
     "/admin/monitor",
     operation_id="activity_monitor",
     tags=["MONITOR"],
@@ -3914,11 +3998,11 @@ def list_jobs(
     job_status: Optional[DBJobStateEnum] = Query(
         None,
         title="Job status",
-        description="The job status: P(ending), R(unning), A(sking), E(rror), F(inished).",
+        description="The job status: P(ending), S(tarting), R(unning), A(sking), E(rror), F(inished).",
         examples=[DBJobStateEnum.Finished],
     ),
     current_user: int = Depends(get_current_user),
-) -> List[JobBO]:
+) -> List[JobModel]:
     """
     **Return the jobs** for current user, or all of them if admin is asked for.
     Optional filters on type and status can be provided.
@@ -3926,7 +4010,7 @@ def list_jobs(
     with JobCRUDService() as sce:
         with RightsThrower():
             ret: List[JobBO] = sce.list(current_user, for_admin, job_type, job_status)
-    return ret
+        return [JobModel.model_validate(j) for j in ret]
 
 
 @app_router.get(
@@ -3939,14 +4023,14 @@ def get_job(
         examples=[47445],
     ),
     current_user: int = Depends(get_current_user),
-) -> JobBO:
+) -> JobModel:
     """
     Returns **information about the job** corresponding to the given id.
     """
     with JobCRUDService() as sce:
         with RightsThrower():
             ret: JobBO = sce.query(current_user, job_id)
-    return ret
+        return JobModel.model_validate(ret)
 
 
 @app_router.post(
@@ -4121,6 +4205,52 @@ def list_common_files(
 
 # ######################## END OF COMMON FILES
 # ######################## START OF USERS FILES
+# Before list_user_files, which would take the path for a sub_path
+@app_router.get(
+    "/user_files/unpack_status/{upload_id}",
+    operation_id="get_unpack_status",
+    tags=["MyFiles"],
+    response_model=UnpackStatusModel,
+)
+def get_unpack_status(
+    response: Response,
+    upload_id: str = Path(
+        ...,
+        description="The TUS upload id, i.e. the last part of the Location returned when the upload was created.",
+        examples=["fd8d989adda14069ba8495a71af1d6b8"],
+    ),
+    current_user: int = Depends(get_current_user),
+) -> UnpackStatusModel:
+    """
+    **Status of the unpacking of an archive uploaded with TUS.** Poll it until state is 'done',
+    or an error is returned. While unpacking, the Retry-After header suggests when to ask again.
+
+    If the upload failed, answers its HTTP error, with why nothing was kept as detail:
+    422 for a refused upload (corrupt or empty archive, limit reached, file type not accepted),
+    507 when the server has not enough disk space, 500 for other server errors.
+    """
+    unpack_status = UnpackStatus.read(upload_id)
+    # Same answer for another user's upload, not to tell it exists
+    if unpack_status is None or unpack_status.get("user_id") != current_user:
+        raise HTTPException(status_code=404, detail="Not found")
+    if unpack_status.get("state") == "error":
+        raise HTTPException(
+            status_code=unpack_status.get("status_code", 422),
+            # The dated log written next to the upload, else the message
+            detail=unpack_status.get("log")
+            or unpack_status.get("message", DETAIL_UNKNOWN_ERROR),
+        )
+    if unpack_status.get("state") == "unpacking":
+        response.headers["Retry-After"] = "2"
+    return UnpackStatusModel(
+        **{
+            a_key: a_val
+            for a_key, a_val in unpack_status.items()
+            if a_key in UnpackStatusModel.model_fields
+        }
+    )
+
+
 @app_router.get(
     "/user_files/{sub_path:path}",
     operation_id="list_user_files",
@@ -4492,7 +4622,7 @@ def get_image(
 #     return Response(sce.run(), media_type="text/plain")
 
 app.include_router(app_router)
-app.include_router(app_router, prefix="/api")
+app.include_router(app_router, prefix="/api", include_in_schema=False)
 
 
 # Instrument a bit
@@ -4530,9 +4660,8 @@ app.add_exception_handler(
 
 dump_openapi(app, __file__)
 
-# Can be overwritten for testing
-# Note: in PROD there are 16 workers, statistically the jobs will start very fast
-JOB_INTERVAL = 5
+# Can be overwritten for testing. Looks for what to do at this interval.
+CLEANUP_INTERVAL = 10
 
 
 def register_exception(app: FastAPI):
@@ -4552,6 +4681,21 @@ def register_exception(app: FastAPI):
             content=content, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
         )
 
+    @app.exception_handler(ServiceUnavailableException)
+    async def service_unavailable_exception_handler(
+        request: Request, exc: ServiceUnavailableException
+    ):
+        logger.error(
+            "503 %s %s | Service unavailable: %s",
+            request.method,
+            request.url.path,
+            exc.message,
+        )
+        return JSONResponse(
+            content={"detail": exc.message},
+            status_code=exc.status_code,
+        )
+
 
 register_exception(app)
 
@@ -4563,21 +4707,39 @@ async def lifespan(app: FastAPI):
     with ConstantsService() as sce:
         sce.config.validate()
 
+    # Unpackings interrupted by a restart left staging folders in users files
+    try:
+        nb_swept = await asyncio.to_thread(sweep_stale_unpacks)
+        if nb_swept:
+            logger.warning("Cleaned up %d interrupted unpacking(s)", nb_swept)
+    except Exception as e:
+        logger.error("Could not clean up interrupted unpackings: %s", e)
+
     # The router for big files needs a valid USERSFILESAREA config
     big_files_router = create_big_files_router()
     app.include_router(big_files_router)
-    app.include_router(big_files_router, prefix="/api")
+    app.include_router(big_files_router, prefix="/api", include_in_schema=False)
 
-    # Clean memory every minute
-    JobScheduler.todo_on_idle = regular_mem_cleanup
-    # Don't run predictions, they are left to a specialized runner
-    JobScheduler.FILTER = [PredictForProject.JOB_TYPE]
-    JobScheduler.launch_at_interval(JOB_INTERVAL)
+    # ResourceCleaner runs on all processes for periodic idle maintenance
+    # (connection pool expiration & memory cleanup).
+    ResourceCleaner.launch_at_interval(CLEANUP_INTERVAL)
 
-    yield
+    if is_dev_mode():
+        background_worker = BackgroundWorker()
+    else:
+        pass  # Rely on worker in an external process
 
-    # Shutdown logic
-    JobScheduler.shutdown()
+    try:
+        yield
+    except Exception as e:
+        logger.error("Error during server operation: %s", str(e), exc_info=True)
+        raise
+    finally:
+        if is_dev_mode():
+            background_worker.shutdown()
+            logger.info("BackgroundWorker shutdown complete")
+        ResourceCleaner.shutdown()
+        logger.info("MaintenanceScheduler shutdown complete")
 
 
 app.router.lifespan_context = lifespan
@@ -4593,3 +4755,17 @@ def _split_num_list(ids: str) -> List[int]:
         sep = ","
     num_ids = [int(x) for x in ids.split(sep) if x.isdigit()]
     return num_ids
+
+
+def _refuse_in_both(endpoint: str, param: str, in_query: bool, in_body: bool) -> None:
+    """
+    Some parameters may be sent either in the query string or in the JSON body, the latter for
+    long values which could exceed URL length limits. They must NOT be sent in both places:
+    there would be no obvious winner, and a client doing so most likely has a bug.
+    So refuse the request with a 422 (validation) error, naming the parameter.
+    """
+    if in_query and in_body:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"{endpoint}: '{param}' given both in query string and body, send it in only one place",
+        )
