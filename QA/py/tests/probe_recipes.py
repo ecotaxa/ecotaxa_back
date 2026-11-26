@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional, Tuple
 
-from tests.credentials import ADMIN_AUTH
+from tests.credentials import ADMIN_AUTH, ADMIN_USER_ID
 from tests.probe_world import Target, World
 from tests.test_export import DEPRECATED_GEN_EXPORT_TMPL
 
@@ -153,6 +153,22 @@ def _remove_user_file(w: World, t: Target, line: Line) -> Call:
     name = f"probe_{_uid()}"
     _user_file(w, line, name)
     return Call("POST", "/user_files/rm/", data={"source_path": name})
+
+
+def _unpack_status(w: World, t: Target, line: Line) -> Call:
+    """The status of an unpacked upload owned by the subject: another user's answers 404."""
+    from FS.Unpack import UnpackStatus
+
+    owner = {"USER": w.user_id, "USERS_ADMIN": w.users_admin_id, "APP_ADMIN": ADMIN_USER_ID}.get(
+        line["subject"], -1
+    )
+    upload_id = f"probe{_uid()}"
+    UnpackStatus(upload_id, owner, "probe.zip").update({"state": "done", "percent": 100})
+    return get(f"/user_files/unpack_status/{upload_id}")
+
+
+# Nothing is that old: the cleanup job runs without deleting anything
+_FILES_CLEANUP = Recipe(lambda w, t, l: get("/admin/files_cleanup", older_than=36500))
 
 
 def _create_user(w: World, t: Target, line: Line) -> Call:
@@ -326,6 +342,9 @@ RECIPES: Dict[str, Recipe] = {
         lambda w, t, l: get("/acquisitions/search", project_id=t.prj_id), single_project=True
     ),
     "samples_search": Recipe(lambda w, t, l: get("/samples/search", project_ids=t.ids, id_pattern="")),
+    "samples_search_post": Recipe(
+        lambda w, t, l: post("/samples/search", json={"project_ids": t.ids, "id_pattern": ""})
+    ),
     "sample_set_get_stats": Recipe(
         lambda w, t, l: get("/sample_set/taxo_stats", sample_ids=",".join(map(str, t.sample_ids)))
     ),
@@ -491,6 +510,7 @@ RECIPES: Dict[str, Recipe] = {
     ),
     "move_user_file": Recipe(_move_user_file),
     "remove_user_file": Recipe(_remove_user_file),
+    "get_unpack_status": Recipe(_unpack_status),
     # -- taxonomy (local) ---------------------------------------------------------------
     "query_root_taxa": Recipe(lambda w, t, l: get("/taxa")),
     "taxa_tree_status": Recipe(lambda w, t, l: get("/taxa/status")),
@@ -507,6 +527,8 @@ RECIPES: Dict[str, Recipe] = {
     "query_ml_models": Recipe(lambda w, t, l: get("/ml_models")),
     "instrument_cnn_networks": Recipe(lambda w, t, l: get("/instruments/cnn_networks")),
     "activity_monitor": Recipe(lambda w, t, l: get("/admin/monitor")),
+    "files_cleanup": _FILES_CLEANUP,
+    "FilesCleanup": _FILES_CLEANUP,
     "db_direct_query": Recipe(lambda w, t, l: get("/admin/db/query", q="select 1")),
 }
 

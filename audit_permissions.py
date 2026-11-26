@@ -386,7 +386,11 @@ class SignalVisitor(ast.NodeVisitor):
                     node,
                     f"{dotted}(Action.{'|'.join(sorted(actions))}){variant}",
                 )
-        elif tail == "anonymous_wants":
+        elif tail == "user_wants_read_all":
+            # user_wants(Action.READ) on each project of a set, in one query
+            self._gate("PROJECT_VIEW")
+            self._ev(node, f"{dotted}(...)  READ on every project of the set")
+        elif tail in ("anonymous_wants", "anonymous_wants_read_all"):
             self._gate("OPTIONAL_AUTH")
             self._ev(node, f"{dotted}(...)  anonymous READ of OPEN project")
         elif tail == "user_wants_create_project":
@@ -718,12 +722,19 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
 
 class BodyScanner(ast.NodeVisitor):
-    """Service instantiations + method calls + throwers inside an endpoint body."""
+    """Service instantiations + method calls + throwers inside an endpoint body.
 
-    def __init__(self) -> None:
+    Calls to plain helper functions of the same module (``helpers``, e.g. one
+    ``_samples_search`` shared by a GET and a POST route) are followed: their
+    body counts as part of the endpoint.
+    """
+
+    def __init__(self, helpers: Optional[Dict[str, FuncDef]] = None) -> None:
         self.var_to_class: Dict[str, str] = {}
         self.calls: List[Tuple[str, str]] = []
         self.throwers: List[str] = []
+        self.helpers: Dict[str, FuncDef] = helpers or {}
+        self.followed: Set[str] = set()
 
     def visit_With(self, node: ast.With) -> None:
         for item in node.items:
@@ -755,7 +766,16 @@ class BodyScanner(ast.NodeVisitor):
                 self._record(recv, node.func.attr, node)
         elif isinstance(node.func, ast.Name) and node.func.id[:1].isupper():
             self._record(node.func.id, "__init__", node)
+        elif isinstance(node.func, ast.Name) and node.func.id in self.helpers:
+            self._follow(node.func.id)
         self.generic_visit(node)
+
+    def _follow(self, name: str) -> None:
+        if name in self.followed:
+            return
+        self.followed.add(name)
+        for stmt in self.helpers[name].body:
+            self.visit(stmt)
 
     def _record(self, cls: str, meth: str, node: ast.AST) -> None:
         if (cls, meth) not in self.calls:
@@ -809,6 +829,13 @@ def collect_routes(
 ) -> List[EntryPoint]:
     tree = ast.parse(open(module_path, encoding="utf-8").read(), filename=module_path)
     out: List[EntryPoint] = []
+    # module-level functions that are not routes: followed when a route calls them
+    helpers: Dict[str, FuncDef] = {
+        n.name: n
+        for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and _route_decorator(n, obj_names) is None
+    }
     for fn in [
         n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
     ]:
@@ -821,7 +848,7 @@ def collect_routes(
         tag = ""
         if isinstance(tags_node, (ast.List, ast.Tuple)) and tags_node.elts:
             tag = _str_const(tags_node.elts[0]) or ""
-        scanner = BodyScanner()
+        scanner = BodyScanner(helpers)
         for stmt in fn.body:
             scanner.visit(stmt)
         calls = [c for c in scanner.calls if c[0] not in IGNORED_CALL_CLASSES]
