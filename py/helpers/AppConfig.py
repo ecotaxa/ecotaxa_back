@@ -359,7 +359,7 @@ class Config(object):
 
     def get_enable_tech_import(self) -> bool:
         """
-        Whether the technical import endpoint is enabled. Defaults to False to protect production.
+        Whether the technical import endpoint is enabled. Defaults to False, in order to protect production.
         """
         val = self._get(ConfigKey.ENABLE_TECH_IMPORT, "false")
         return (val or "false").strip().lower() in ("on", "true", "1", "yes")

@@ -822,9 +822,11 @@ def test_technical_import_no_consecutive_duplicate_progress_cb(
 
 
 def test_technical_import_disabled_by_config(fastapi, monkeypatch):
+    from API_operations.helpers.Service import Service
     from helpers.AppConfig import Config
 
     # Default when absent from config/env -> disabled (403 even for admin)
+    monkeypatch.setattr(Service, "the_config", None)
     monkeypatch.delenv("ENABLE_TECH_IMPORT", raising=False)
     monkeypatch.delitem(Config().parser, "ENABLE_TECH_IMPORT", raising=False)
     rsp = fastapi.post(

@@ -4018,6 +4018,7 @@ def technical_import(
     ),
     target_project_id: Optional[int] = Query(
         None,
+        ge=1,
         description="Optional target project ID to move all imported data to instead of the original project ID.",
         examples=[42],
     ),
