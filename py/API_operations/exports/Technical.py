@@ -35,7 +35,7 @@ class Technical(JobServiceBase):
         self.out_path: Path = Path("")
 
     def check_rights(self, current_user_id: int) -> None:
-        RightsBO.user_wants_export(
+        RightsBO.user_wants(
             self.session, current_user_id, Action.ADMINISTRATE, self.project_id
         )
 

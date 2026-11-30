@@ -646,6 +646,10 @@ def test_technical_import_never_lowers_sequences(fastapi):
 
         with Service() as sce:
             sce.session.execute(
+                text("SELECT setval('seq_projects', :val, true)"),
+                {"val": sentinel_seq},
+            )
+            sce.session.execute(
                 text("SELECT setval('seq_images', :val, true)"),
                 {"val": sentinel_seq},
             )
@@ -657,10 +661,14 @@ def test_technical_import_never_lowers_sequences(fastapi):
         assert job.result["tables"]["images"] > 0
 
         with Service() as sce:
-            last_val = sce.session.execute(
+            last_prj_val = sce.session.execute(
+                text("SELECT last_value FROM seq_projects")
+            ).scalar_one()
+            assert last_prj_val == sentinel_seq
+            last_img_val = sce.session.execute(
                 text("SELECT last_value FROM seq_images")
             ).scalar_one()
-            assert last_val == sentinel_seq
+            assert last_img_val == sentinel_seq
     finally:
         zst_path.unlink(missing_ok=True)
 
@@ -844,3 +852,362 @@ def test_technical_import_disabled_by_config(fastapi, monkeypatch):
     )
     assert rsp.status_code == status.HTTP_403_FORBIDDEN
     assert rsp.json()["detail"] == "Technical import is disabled."
+
+
+def test_technical_import_logs_archive_row_count_for_dependant_tables(fastapi):
+    prj_id = do_test_import(fastapi, "Dependant row count log project")
+    tar_bytes = zstd.decompress(_export_technical_archive(fastapi, prj_id))
+
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    zst_name = f"test_tek_{prj_id}_dependant_counts.tar.zst"
+    zst_path = user_root / zst_name
+
+    # Count archive rows in 04_taxonomy.copy and add one brand-new taxonomy row
+    # so that some rows conflict (already in DB) and one row is newly imported.
+    taxo_archive_rows = 0
+    with tarfile.open(fileobj=BytesIO(tar_bytes), mode="r:") as src_tf:
+        with tarfile.open(name=zst_path, mode="w:zst") as dst_tf:
+            taxo_cols: list[str] = []
+            members_data: list[tuple[str, bytes]] = []
+            for member in src_tf:
+                if not member.isfile():
+                    continue
+                f = src_tf.extractfile(member)
+                assert f is not None
+                data = f.read()
+                if member.name == "0_metadata.json":
+                    meta = json.loads(data.decode("utf-8"))
+                    for tbl in meta["tables"]:
+                        if tbl["name"] == "taxonomy":
+                            taxo_cols = [c["name"] for c in tbl["columns"]]
+                            break
+                members_data.append((member.name, data))
+
+            assert taxo_cols
+            for name, data in members_data:
+                if name == "04_taxonomy.copy":
+                    existing_lines = [
+                        line for line in data.decode("utf-8").splitlines() if line
+                    ]
+                    assert len(existing_lines) > 0
+                    # Clone the first row with a fresh unused taxonomy id
+                    first_fields = existing_lines[0].split("\t")
+                    id_idx = taxo_cols.index("id")
+                    name_idx = taxo_cols.index("name")
+                    first_fields[id_idx] = "99999999"
+                    first_fields[name_idx] = "synthetic_tech_import_taxon"
+                    new_line = "\t".join(first_fields)
+                    data = (
+                        "\n".join([*existing_lines, new_line]) + "\n"
+                    ).encode("utf-8")
+                    taxo_archive_rows = len(existing_lines) + 1
+                ti = tarfile.TarInfo(name=name)
+                ti.size = len(data)
+                dst_tf.addfile(ti, BytesIO(data))
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        job = _run_technical_import(fastapi, zst_name)
+        assert job.state == "F", job
+        assert job.result is not None
+        assert job.result["tables"]["taxonomy"] == 1
+
+        log_lines = api_get_log_file(fastapi, job.id)
+        assert any(
+            f"Imported 1 rows ({taxo_archive_rows} in archive) into taxonomy from 04_taxonomy.copy"
+            in line
+            for line in log_lines
+        ), log_lines
+        assert any(
+            "Imported 1 rows into projects from 06_projects.copy" in line
+            for line in log_lines
+        ), log_lines
+    finally:
+        zst_path.unlink(missing_ok=True)
+
+
+def test_technical_import_recreates_image_ids_and_remaps_vault_paths(fastapi):
+    from pathlib import Path
+    from sqlalchemy import select
+    from API_operations.helpers.Service import Service
+    from DB.Image import Image, ImageFile
+    from DB.Object import ObjectHeader
+    from FS.Vault import Vault
+
+    prj_id = do_test_import(fastapi, "Remap images project")
+
+    with Service() as sce:
+        src_images = list(
+            sce.session.execute(
+                select(Image.imgid, Image.orig_file_name, Image.thumb_height)
+                .join(ObjectHeader, ObjectHeader.objid == Image.objid)
+                .where(
+                    ObjectHeader.objid
+                    >= prj_id * 100_000_000,
+                    ObjectHeader.objid
+                    < (prj_id + 1) * 100_000_000,
+                )
+            )
+        )
+        assert len(src_images) > 0
+        src_imgids = {row[0] for row in src_images}
+        vault = Vault(sce.config.vault_dir())
+        src_paths = [
+            Path(vault.image_path(Image.img_from_id_and_orig(imgid, orig)))
+            for imgid, orig, _ in src_images
+        ]
+        assert all(p.exists() for p in src_paths)
+
+    zst_bytes = _export_technical_archive(fastapi, prj_id)
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    zst_name = f"test_tek_clone_imgs_{prj_id}.tar.zst"
+    zst_path = user_root / zst_name
+    zst_path.write_bytes(zst_bytes)
+
+    new_prj_id = prj_id + 102
+    try:
+        # Clone into new_prj_id while prj_id still exists
+        job = _run_technical_import(fastapi, zst_name, target_project_id=new_prj_id)
+        assert job.state == "F", job
+        assert job.result is not None
+        assert job.result["tables"]["images"] == len(src_images)
+        assert job.result["vault_files"] >= len(src_images)
+
+        with Service() as sce:
+            dst_images = list(
+                sce.session.execute(
+                    select(Image.imgid, Image.orig_file_name, Image.thumb_height)
+                    .join(ObjectHeader, ObjectHeader.objid == Image.objid)
+                    .where(
+                        ObjectHeader.objid >= new_prj_id * 100_000_000,
+                        ObjectHeader.objid < (new_prj_id + 1) * 100_000_000,
+                    )
+                )
+            )
+            assert len(dst_images) == len(src_images)
+            dst_imgids = {row[0] for row in dst_images}
+            # Image IDs must be recreated (disjoint from source project)
+            assert dst_imgids.isdisjoint(src_imgids)
+
+            # If image_file rows exist for source, they must also be remapped
+            dst_img_files = set(
+                sce.session.scalars(
+                    select(ImageFile.imgid).where(ImageFile.imgid.in_(dst_imgids))
+                )
+            )
+            src_img_files = set(
+                sce.session.scalars(
+                    select(ImageFile.imgid).where(ImageFile.imgid.in_(src_imgids))
+                )
+            )
+            assert len(dst_img_files) == len(src_img_files)
+
+            vault = Vault(sce.config.vault_dir())
+            dst_paths = []
+            for imgid, orig, thumb_h in dst_images:
+                img_sub = Image.img_from_id_and_orig(imgid, orig)
+                img_path = Path(vault.image_path(img_sub))
+                assert img_path.exists(), f"Missing remapped image {img_path}"
+                dst_paths.append(img_path)
+                if thumb_h is not None:
+                    thumb_sub = Image.thumb_img_from_id_if_there(imgid, thumb_h)
+                    assert thumb_sub is not None
+                    thumb_path = Path(vault.image_path(thumb_sub))
+                    assert thumb_path.exists(), f"Missing remapped thumb {thumb_path}"
+
+        # Deleting the original project must NOT delete the cloned project's vault files
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+        assert all(p.exists() for p in dst_paths)
+    finally:
+        zst_path.unlink(missing_ok=True)
+
+
+def test_technical_import_rejects_invalid_vault_subpath(fastapi):
+    prj_id = do_test_import(fastapi, "Invalid vault subpath project")
+    tar_bytes = zstd.decompress(_export_technical_archive(fastapi, prj_id))
+
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    bad_name = f"test_tek_{prj_id}_bad_vault.tar.zst"
+    bad_path = user_root / bad_name
+
+    with tarfile.open(fileobj=BytesIO(tar_bytes), mode="r:") as src_tf:
+        with tarfile.open(name=bad_path, mode="w:zst") as dst_tf:
+            for member in src_tf:
+                if not member.isfile():
+                    continue
+                f = src_tf.extractfile(member)
+                assert f is not None
+                data = f.read()
+                name = member.name
+                if name.startswith("vault/"):
+                    name = "vault/not_digits/bad_file.jpg"
+                ti = tarfile.TarInfo(name=name)
+                ti.size = len(data)
+                dst_tf.addfile(ti, BytesIO(data))
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        job = _run_technical_import(fastapi, bad_name)
+        _assert_import_failed(fastapi, job, "Invalid vault path in archive")
+    finally:
+        bad_path.unlink(missing_ok=True)
+
+
+def test_technical_import_preserves_image_ids_when_same_project(fastapi):
+    from pathlib import Path
+    from sqlalchemy import select, text
+    from API_operations.helpers.Service import Service
+    from DB.Image import Image
+    from DB.Object import ObjectHeader
+    from FS.Vault import Vault
+
+    prj_id = do_test_import(fastapi, "Preserve images project")
+
+    with Service() as sce:
+        src_images = list(
+            sce.session.execute(
+                select(Image.imgid, Image.orig_file_name, Image.thumb_height)
+                .join(ObjectHeader, ObjectHeader.objid == Image.objid)
+                .where(
+                    ObjectHeader.objid >= prj_id * 100_000_000,
+                    ObjectHeader.objid < (prj_id + 1) * 100_000_000,
+                )
+            )
+        )
+        assert len(src_images) > 0
+        src_imgids = {row[0] for row in src_images}
+
+    zst_bytes = _export_technical_archive(fastapi, prj_id)
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    zst_name = f"test_tek_same_imgs_{prj_id}.tar.zst"
+    zst_path = user_root / zst_name
+    zst_path.write_bytes(zst_bytes)
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        # Lower seq_images below max(src_imgids) to verify sequence reset also works
+        with Service() as sce:
+            sce.session.execute(
+                text("SELECT setval('seq_images', 1, true)")
+            )
+            sce.session.commit()
+
+        job = _run_technical_import(fastapi, zst_name, target_project_id=prj_id)
+        assert job.state == "F", job
+        assert job.result is not None
+        assert job.result["tables"]["images"] == len(src_images)
+        assert job.result["vault_files"] >= len(src_images)
+
+        with Service() as sce:
+            dst_images = list(
+                sce.session.execute(
+                    select(Image.imgid, Image.orig_file_name, Image.thumb_height)
+                    .join(ObjectHeader, ObjectHeader.objid == Image.objid)
+                    .where(
+                        ObjectHeader.objid >= prj_id * 100_000_000,
+                        ObjectHeader.objid < (prj_id + 1) * 100_000_000,
+                    )
+                )
+            )
+            dst_imgids = {row[0] for row in dst_images}
+            assert dst_imgids == src_imgids
+
+            last_img_val = sce.session.execute(
+                text("SELECT last_value FROM seq_images")
+            ).scalar_one()
+            assert last_img_val >= max(src_imgids)
+
+            vault = Vault(sce.config.vault_dir())
+            for imgid, orig, thumb_h in dst_images:
+                img_path = Path(vault.image_path(Image.img_from_id_and_orig(imgid, orig)))
+                assert img_path.exists(), f"Missing preserved image {img_path}"
+                if thumb_h is not None:
+                    thumb_sub = Image.thumb_img_from_id_if_there(imgid, thumb_h)
+                    assert thumb_sub is not None
+                    thumb_path = Path(vault.image_path(thumb_sub))
+                    assert thumb_path.exists(), f"Missing preserved thumb {thumb_path}"
+    finally:
+        zst_path.unlink(missing_ok=True)
+
+
+def _rewrite_metadata_in_archive(src_zst: bytes, dst_path, mutate_fn) -> None:
+    tar_bytes = zstd.decompress(src_zst)
+    with tarfile.open(fileobj=BytesIO(tar_bytes), mode="r:") as src_tf:
+        with tarfile.open(name=dst_path, mode="w:zst") as dst_tf:
+            for member in src_tf:
+                if not member.isfile():
+                    continue
+                f = src_tf.extractfile(member)
+                assert f is not None
+                data = f.read()
+                if member.name.lstrip("./") == "0_metadata.json":
+                    meta = json.loads(data.decode("utf-8"))
+                    mutate_fn(meta)
+                    data = json.dumps(meta).encode("utf-8")
+                ti = tarfile.TarInfo(name=member.name)
+                ti.size = len(data)
+                dst_tf.addfile(ti, BytesIO(data))
+
+
+def test_technical_import_rejects_unsupported_metadata_format(fastapi):
+    prj_id = do_test_import(fastapi, "Bad format project")
+    zst_bytes = _export_technical_archive(fastapi, prj_id)
+
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    bad_name = f"test_tek_{prj_id}_bad_format.tar.zst"
+    bad_path = user_root / bad_name
+    _rewrite_metadata_in_archive(
+        zst_bytes, bad_path, lambda m: m.__setitem__("format", "wrong_format")
+    )
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        job = _run_technical_import(fastapi, bad_name)
+        _assert_import_failed(fastapi, job, "Unsupported archive format 'wrong_format'")
+    finally:
+        bad_path.unlink(missing_ok=True)
+
+
+def test_technical_import_warns_on_alembic_version_mismatch(fastapi):
+    prj_id = do_test_import(fastapi, "Alembic mismatch project")
+    zst_bytes = _export_technical_archive(fastapi, prj_id)
+
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    mismatch_name = f"test_tek_{prj_id}_alembic_mismatch.tar.zst"
+    mismatch_path = user_root / mismatch_name
+    _rewrite_metadata_in_archive(
+        zst_bytes,
+        mismatch_path,
+        lambda m: m.__setitem__("alembic_version", "deadbeef1234"),
+    )
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        job = _run_technical_import(fastapi, mismatch_name)
+        assert job.state == "F", job
+        log_lines = api_get_log_file(fastapi, job.id)
+        assert any(
+            "WARNING" in line
+            and "Alembic version mismatch" in line
+            and "deadbeef1234" in line
+            for line in log_lines
+        ), log_lines
+    finally:
+        mismatch_path.unlink(missing_ok=True)

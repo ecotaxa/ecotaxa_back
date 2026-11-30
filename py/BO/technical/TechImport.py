@@ -5,7 +5,6 @@
 # Technical PG dump-like import of a single project.
 #
 import json
-import shutil
 import tarfile
 import time
 from dataclasses import dataclass, field
@@ -20,9 +19,12 @@ from BO.technical.DumpConfig import (
     TableDumpConfig,
     dedup_progress_cb,
 )
+from BO.technical.TechMetadata import ARCHIVE_FORMAT, fetch_alembic_version
+from DB.Image import Image, ImageFile
 from DB.Project import Project
 from DB.helpers.Connection import Connection
 from DB.helpers.DDL import Sequence
+from FS.Vault import Vault
 from helpers.CustomException import UnprocessableEntityException
 from helpers.DynamicLogs import get_logger
 
@@ -63,10 +65,11 @@ class TechnicalImport:
     )
 
     def __init__(self, vault_dir: str):
-        self.vault_dir = vault_dir
+        self.vault = Vault(vault_dir)
         self._log_prefix: str = "Importing: "
         self._source_project_id: Optional[int] = None
         self._target_project_id: Optional[int] = None
+        self._img_id_map: Dict[int, int] = {}
 
     @staticmethod
     def _normalize_member_name(name: str) -> str:
@@ -81,6 +84,31 @@ class TechnicalImport:
                 f"Invalid vault path in archive: {sub_path}"
             )
         return Path(*pure.parts)
+
+    @staticmethod
+    def _parse_vault_subpath(sub_path: str) -> Tuple[int, bool, str]:
+        rel_path = TechnicalImport._validate_vault_subpath(sub_path)
+        parts = rel_path.parts
+        if len(parts) != 2:
+            raise UnprocessableEntityException(
+                f"Invalid vault path in archive: {sub_path}"
+            )
+        folder_str, filename = parts
+        pure_name = PurePosixPath(filename)
+        suffix = pure_name.suffix
+        stem = pure_name.stem
+        if stem.endswith("_mini"):
+            mini = True
+            ndx_str = stem[: -len("_mini")]
+        else:
+            mini = False
+            ndx_str = stem
+        if not folder_str.isdigit() or not ndx_str.isdigit():
+            raise UnprocessableEntityException(
+                f"Invalid vault path in archive: {sub_path}"
+            )
+        old_imgid = int(folder_str) * 10000 + int(ndx_str)
+        return old_imgid, mini, suffix
 
     @staticmethod
     def _table_from_copy_filename(filename: str) -> Optional[str]:
@@ -106,6 +134,13 @@ class TechnicalImport:
                 f"Missing metadata columns for table '{table_name}'"
             )
         return cols
+
+    def _should_remap_imgids(self) -> bool:
+        return (
+            self._target_project_id is not None
+            and self._source_project_id is not None
+            and self._target_project_id != self._source_project_id
+        )
 
     @staticmethod
     def _build_column_transforms(
@@ -247,6 +282,27 @@ class TechnicalImport:
         return max_vals
 
     @staticmethod
+    def _copy_into_staging_table(
+        cur: Any,
+        table_name: str,
+        cols_sql: str,
+        src: IO[bytes],
+        transforms: List[Tuple[int, Callable[[bytes], bytes]]],
+        track_max_cols: Optional[List[int]],
+    ) -> Tuple[str, int, Dict[int, int]]:
+        tmp_table = f"_tmp_{table_name}"
+        cur.execute(
+            f"CREATE TEMP TABLE IF NOT EXISTS {tmp_table} (LIKE {table_name}) ON COMMIT DROP"
+        )
+        cur.execute(f"TRUNCATE {tmp_table}")
+        with cur.copy(f"COPY {tmp_table}{cols_sql} FROM STDIN") as copy:
+            max_vals = TechnicalImport._write_copy_stream(
+                copy, src, transforms, track_max_cols
+            )
+        archive_rows = max(cur.rowcount or 0, 0)
+        return tmp_table, archive_rows, max_vals
+
+    @staticmethod
     def _copy_table_stream(
         cur: Any,
         table_name: str,
@@ -254,7 +310,8 @@ class TechnicalImport:
         columns: List[str],
         transforms: Optional[List[Tuple[int, Callable[[bytes], bytes]]]] = None,
         track_max_cols: Optional[List[int]] = None,
-    ) -> Tuple[int, Dict[int, int]]:
+        remap_imgids: bool = False,
+    ) -> Tuple[int, int, Dict[int, int]]:
         quoted_cols = ", ".join(f'"{c}"' for c in columns)
         cols_sql = f" ({quoted_cols})"
         active_transforms = transforms or []
@@ -262,35 +319,23 @@ class TechnicalImport:
         cfg = TechnicalImport._CONFIG_BY_TABLE.get(table_name)
         if cfg is not None and cfg.conflict_tolerant:
             # Shared/reference rows may already exist in target DB
-            tmp_table = f"_tmp_{table_name}"
-            cur.execute(
-                f"CREATE TEMP TABLE IF NOT EXISTS {tmp_table} (LIKE {table_name}) ON COMMIT DROP"
+            tmp_table, archive_rows, max_vals = TechnicalImport._copy_into_staging_table(
+                cur, table_name, cols_sql, src, active_transforms, track_max_cols
             )
-            cur.execute(f"TRUNCATE {tmp_table}")
-            with cur.copy(f"COPY {tmp_table}{cols_sql} FROM STDIN") as copy:
-                max_vals = TechnicalImport._write_copy_stream(
-                    copy, src, active_transforms, track_max_cols
-                )
             cur.execute(
                 f"INSERT INTO {table_name}{cols_sql} "
                 f"SELECT {quoted_cols} FROM {tmp_table} "
                 "ON CONFLICT DO NOTHING"
             )
-            return max(cur.rowcount or 0, 0), max_vals
+            return max(cur.rowcount or 0, 0), archive_rows, max_vals
 
         pk_spec = cfg.regenerate_pk if cfg is not None else None
         if pk_spec is not None:
             # Surrogate PKs not scoped to project IDs must be freshly assigned on import
             pk_col, pk_expr = pk_spec
-            tmp_table = f"_tmp_{table_name}"
-            cur.execute(
-                f"CREATE TEMP TABLE IF NOT EXISTS {tmp_table} (LIKE {table_name}) ON COMMIT DROP"
+            tmp_table, archive_rows, max_vals = TechnicalImport._copy_into_staging_table(
+                cur, table_name, cols_sql, src, active_transforms, track_max_cols
             )
-            cur.execute(f"TRUNCATE {tmp_table}")
-            with cur.copy(f"COPY {tmp_table}{cols_sql} FROM STDIN") as copy:
-                max_vals = TechnicalImport._write_copy_stream(
-                    copy, src, active_transforms, track_max_cols
-                )
             other_cols = [c for c in columns if c != pk_col]
             quoted_other = ", ".join(f'"{c}"' for c in other_cols)
             if pk_expr is not None:
@@ -303,17 +348,61 @@ class TechnicalImport:
                 f"INSERT INTO {table_name} ({insert_cols_sql}) "
                 f"SELECT {select_cols_sql} FROM {tmp_table}"
             )
-            return max(cur.rowcount or 0, 0), max_vals
+            return max(cur.rowcount or 0, 0), archive_rows, max_vals
+
+        if (
+            remap_imgids
+            and table_name in (Image.__tablename__, ImageFile.__tablename__)
+            and "imgid" in columns
+        ):
+            tmp_table, archive_rows, max_vals = TechnicalImport._copy_into_staging_table(
+                cur, table_name, cols_sql, src, active_transforms, track_max_cols
+            )
+            cur.execute(
+                "CREATE TEMP TABLE IF NOT EXISTS _imgid_map ("
+                "old_imgid BIGINT PRIMARY KEY, "
+                "new_imgid BIGINT NOT NULL"
+                ") ON COMMIT DROP"
+            )
+            if table_name == Image.__tablename__:
+                cur.execute(
+                    "INSERT INTO _imgid_map (old_imgid, new_imgid) "
+                    "SELECT old_imgid, nextval('seq_images') "
+                    f"FROM (SELECT DISTINCT imgid AS old_imgid FROM {tmp_table} ORDER BY imgid) s "
+                    "ON CONFLICT (old_imgid) DO NOTHING"
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO _imgid_map (old_imgid, new_imgid) "
+                    "SELECT old_imgid, nextval('seq_images') "
+                    f"FROM (SELECT DISTINCT imgid AS old_imgid FROM {tmp_table} t "
+                    "WHERE NOT EXISTS (SELECT 1 FROM _imgid_map m WHERE m.old_imgid = t.imgid) "
+                    "ORDER BY imgid) s "
+                    "ON CONFLICT (old_imgid) DO NOTHING"
+                )
+            select_cols_sql = ", ".join(
+                "m.new_imgid" if c == "imgid" else f't."{c}"' for c in columns
+            )
+            cur.execute(
+                f"INSERT INTO {table_name}{cols_sql} "
+                f"SELECT {select_cols_sql} FROM {tmp_table} t "
+                "JOIN _imgid_map m ON m.old_imgid = t.imgid"
+            )
+            return max(cur.rowcount or 0, 0), archive_rows, max_vals
 
         with cur.copy(f"COPY {table_name}{cols_sql} FROM STDIN") as copy:
             max_vals = TechnicalImport._write_copy_stream(
                 copy, src, active_transforms, track_max_cols
             )
-        return max(cur.rowcount or 0, 0), max_vals
+        rows = max(cur.rowcount or 0, 0)
+        return rows, rows, max_vals
 
     @staticmethod
     def _table_sequences(
-        cur: Any, table_name: str, columns: List[str]
+        cur: Any,
+        table_name: str,
+        columns: List[str],
+        remap_imgids: bool = False,
     ) -> Dict[int, str]:
         """
         Determine sequence metadata for columns that can be populated by database-managed
@@ -332,6 +421,8 @@ class TechnicalImport:
         """
         cfg = TechnicalImport._CONFIG_BY_TABLE.get(table_name)
         if cfg is not None and cfg.regenerate_pk is not None:
+            return {}
+        if remap_imgids and table_name == Image.__tablename__:
             return {}
         a_table = Project.metadata.tables.get(table_name)
         if a_table is None:
@@ -386,11 +477,8 @@ class TechnicalImport:
             if relation is None:
                 continue
             schema_name, rel_name = relation
-            cur.execute(
-                pgsql.SQL("SELECT last_value, is_called FROM {}").format(
-                    pgsql.Identifier(schema_name, rel_name)
-                )
-            )
+            quoted_seq = pgsql.Identifier(schema_name, rel_name).as_string()
+            cur.execute(f"SELECT last_value, is_called FROM {quoted_seq}")
             row = cur.fetchone()
             if row is None:
                 continue
@@ -398,8 +486,19 @@ class TechnicalImport:
             if max_id > last_value or (not is_called and max_id >= last_value):
                 cur.execute("SELECT setval(%s, %s, true)", (seq_name, max_id))
 
-    def _parse_metadata(self, meta_bytes: bytes) -> Dict[str, List[str]]:
+    def _parse_metadata(
+        self, meta_bytes: bytes, cur: Optional[Any] = None
+    ) -> Dict[str, List[str]]:
         metadata = json.loads(meta_bytes.decode("utf-8"))
+        if not isinstance(metadata, dict):
+            raise UnprocessableEntityException(
+                "Invalid 0_metadata.json: expected JSON object"
+            )
+        fmt = metadata.get("format")
+        if fmt != ARCHIVE_FORMAT:
+            raise UnprocessableEntityException(
+                f"Unsupported archive format '{fmt}' in 0_metadata.json: expected '{ARCHIVE_FORMAT}'"
+            )
         prj_id = metadata.get("project_id")
         if prj_id is None:
             raise UnprocessableEntityException("Missing project_id in 0_metadata.json")
@@ -412,6 +511,16 @@ class TechnicalImport:
             )
         else:
             self._log_prefix = f"Importing {self._target_project_id}: "
+        if cur is not None:
+            archive_alembic = metadata.get("alembic_version")
+            target_alembic = fetch_alembic_version(cur)
+            if archive_alembic != target_alembic:
+                logger.warning(
+                    "%sAlembic version mismatch between archive (%s) and target database (%s)",
+                    self._log_prefix,
+                    archive_alembic,
+                    target_alembic,
+                )
         tables = metadata.get("tables")
         if not isinstance(tables, list):
             raise UnprocessableEntityException("Missing tables in 0_metadata.json")
@@ -423,12 +532,28 @@ class TechnicalImport:
                 table_columns[name] = cols
         return table_columns
 
-    def _copy_vault_file(self, rel_sub_path: str, src: IO[bytes]) -> None:
-        rel_path = self._validate_vault_subpath(rel_sub_path)
-        dest_path = Path(self.vault_dir) / rel_path
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(dest_path, "wb") as dst:
-            shutil.copyfileobj(src, dst, length=COPY_CHUNK_SIZE)
+    def _copy_vault_file(self, rel_sub_path: str, src: IO[bytes]) -> bool:
+        old_imgid, mini, suffix = self._parse_vault_subpath(rel_sub_path)
+        if self._should_remap_imgids():
+            target_imgid = self._img_id_map.get(old_imgid)
+            if target_imgid is None:
+                logger.warning(
+                    "%sSkipping vault file %s: unknown image ID %d",
+                    self._log_prefix,
+                    rel_sub_path,
+                    old_imgid,
+                )
+                return False
+        else:
+            target_imgid = old_imgid
+        self.vault.store_image_stream(
+            src,
+            suffix,
+            target_imgid,
+            mini=mini,
+            chunk_size=COPY_CHUNK_SIZE,
+        )
+        return True
 
     def _import_table_stream(
         self,
@@ -447,14 +572,18 @@ class TechnicalImport:
             self._source_project_id,
             self._target_project_id,
         )
-        col_seqs = self._table_sequences(cur, table_name, columns)
-        rows, max_vals = self._copy_table_stream(
+        remap_imgids = self._should_remap_imgids()
+        col_seqs = self._table_sequences(
+            cur, table_name, columns, remap_imgids=remap_imgids
+        )
+        rows, archive_rows, max_vals = self._copy_table_stream(
             cur,
             table_name,
             src,
             columns=columns,
             transforms=transforms,
             track_max_cols=list(col_seqs.keys()),
+            remap_imgids=remap_imgids,
         )
         row_counts[table_name] = rows
         if seq_max_ids is not None and rows > 0:
@@ -463,7 +592,26 @@ class TechnicalImport:
                 prev = seq_max_ids.get(seq_name)
                 if prev is None or max_val > prev:
                     seq_max_ids[seq_name] = max_val
-        if source_name is not None:
+        cfg = self._CONFIG_BY_TABLE.get(table_name)
+        if cfg is not None and cfg.conflict_tolerant:
+            if source_name is not None:
+                logger.info(
+                    "%sImported %d rows (%d in archive) into %s from %s",
+                    self._log_prefix,
+                    rows,
+                    archive_rows,
+                    table_name,
+                    source_name,
+                )
+            else:
+                logger.info(
+                    "%sImported %d rows (%d in archive) into %s",
+                    self._log_prefix,
+                    rows,
+                    archive_rows,
+                    table_name,
+                )
+        elif source_name is not None:
             logger.info(
                 "%sImported %d rows into %s from %s",
                 self._log_prefix,
@@ -551,6 +699,13 @@ class TechnicalImport:
         if progress_cb is not None:
             progress_cb(seq_progress_pct, "Resetting sequences")
         self._reset_sequences(state.cur, state.seq_max_ids)
+        state.cur.execute("SELECT to_regclass('pg_temp._imgid_map')")
+        reg_row = state.cur.fetchone()
+        if reg_row and reg_row[0] is not None:
+            state.cur.execute("SELECT old_imgid, new_imgid FROM _imgid_map")
+            self._img_id_map = {
+                int(old_id): int(new_id) for old_id, new_id in state.cur.fetchall()
+            }
         state.conn.commit()
         state.db_committed = True
         # Nothing after this point needs the database: release the server-side
@@ -582,6 +737,7 @@ class TechnicalImport:
                 progress_cb=progress_cb,
             )
             state.vault_started = True
+            self.vault.path.mkdir(parents=True, exist_ok=True)
             state.last_report_at = time.monotonic()
             logger.info("%sRestoring vault images", self._log_prefix)
             if progress_cb is not None:
@@ -591,7 +747,8 @@ class TechnicalImport:
             return
         rel_sub = norm_name[len("vault/") :]
         with extracted:
-            self._copy_vault_file(rel_sub, extracted)
+            if not self._copy_vault_file(rel_sub, extracted):
+                return
         state.vault_files += 1
         now = time.monotonic()
         if now - state.last_report_at >= self.IMAGES_REPORT_INTERVAL_SECONDS:
@@ -633,7 +790,9 @@ class TechnicalImport:
                     extracted = tfile.extractfile(member)
                     if extracted is not None:
                         with extracted:
-                            state.table_columns = self._parse_metadata(extracted.read())
+                            state.table_columns = self._parse_metadata(
+                                extracted.read(), state.cur
+                            )
                     state.metadata_seen = True
                 elif "/" not in norm_name:
                     self._handle_tar_copy_member(
@@ -688,6 +847,7 @@ class TechnicalImport:
                 f"Invalid target_project_id: {target_project_id}"
             )
         self._target_project_id = target_project_id
+        self._img_id_map = {}
         if not source_path.is_file() or not source_path.name.lower().endswith(
             ".tar.zst"
         ):

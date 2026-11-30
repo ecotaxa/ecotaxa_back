@@ -118,7 +118,6 @@ class TechnicalDump:
         now = DateTime.now_time()
         return f"export__TEK_{project_id}_{now.strftime('%Y%m%d_%H%M')}.tar.zst"
 
-    _EXPORT_MODELS: Tuple[Any, ...] = tuple(cfg.model for cfg in TABLE_DUMP_CONFIGS)
     _MODEL_BY_TABLE: Dict[str, Any] = {
         cfg.table_name: cfg.model for cfg in TABLE_DUMP_CONFIGS
     }
@@ -332,9 +331,7 @@ class TechnicalDump:
         ]
         return build_schema_metadata(cur, self.project_id, table_columns)
 
-    def _spool_vault_image_rows(
-        self, raw_conn: Any, image_rows_file: IO[str]
-    ) -> None:
+    def _spool_vault_image_rows(self, raw_conn: Any, image_rows_file: IO[str]) -> None:
         """
         Write the project's image rows to ``image_rows_file`` as JSON lines.
 

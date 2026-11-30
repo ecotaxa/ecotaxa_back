@@ -219,3 +219,29 @@ def test_technical_export_no_consecutive_duplicate_progress_cb(
     for prev, curr in zip(calls, calls[1:]):
         assert prev != curr
     assert sum(1 for pct, _ in calls if pct == 99) == 1
+
+
+def test_technical_export_requires_manage_or_admin_even_when_open(fastapi):
+    from BO.DataLicense import AccessLevelEnum
+    from tests.credentials import CREATOR_AUTH, CREATOR_USER_ID
+    from tests.test_import import create_project
+
+    prj_id = create_project(
+        CREATOR_USER_ID,
+        "Technical export open project",
+        access=AccessLevelEnum.OPEN.value,
+    )
+
+    # Active user without Manage right must be rejected even on an OPEN project
+    unauth_rsp = fastapi.post(
+        f"/admin/technical_export?project_id={prj_id}", headers=USER_AUTH
+    )
+    assert unauth_rsp.status_code == status.HTTP_403_FORBIDDEN
+
+    # Project manager (non-admin) is allowed
+    mgr_rsp = fastapi.post(
+        f"/admin/technical_export?project_id={prj_id}", headers=CREATOR_AUTH
+    )
+    assert mgr_rsp.status_code == status.HTTP_200_OK
+    job = api_wait_for_stable_job(fastapi, mgr_rsp.json())
+    assert job.state == "F", job

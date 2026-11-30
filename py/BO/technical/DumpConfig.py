@@ -118,12 +118,6 @@ TABLE_DUMP_CONFIGS: Tuple[TableDumpConfig, ...] = (
         Image,
         col_offsets={
             "objid": OBJ_PRJ_OFFSET,
-            # NOTE: imgid is intentionally not remapped when cloning to another project.
-            # IF ON SAME INSTANCE, both projects will share the same imgid values
-            # and physical vault/ files so deleting one project (or its images)
-            # will become problematic (removing files still referenced by the other).
-            # Also image_file has imgid as PK.
-            # TODO: Remap imgid + vault paths on target_project_id import, or guard deletion.
         },
     ),
     TableDumpConfig(ImageFile),

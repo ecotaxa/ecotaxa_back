@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from helpers import DateTime
 
+ARCHIVE_FORMAT = "pg_copy_tar_zst"
+
 
 def _fetch_postgres_version(cur: Any) -> Optional[str]:
     cur.execute("SELECT version()")
@@ -15,7 +17,7 @@ def _fetch_postgres_version(cur: Any) -> Optional[str]:
     return row[0] if row else None
 
 
-def _fetch_alembic_version(cur: Any) -> Optional[str]:
+def fetch_alembic_version(cur: Any) -> Optional[str]:
     cur.execute("SELECT to_regclass('alembic_version')")
     if cur.fetchone()[0] is None:
         return None  # Does not exist on DB from scratch
@@ -125,9 +127,9 @@ def build_schema_metadata(
     return {
         "project_id": project_id,
         "exported_at": DateTime.now_time().isoformat(),
-        "format": "pg_copy_tar_zst",
+        "format": ARCHIVE_FORMAT,
         "postgres_version": _fetch_postgres_version(cur),
-        "alembic_version": _fetch_alembic_version(cur),
+        "alembic_version": fetch_alembic_version(cur),
         "tables": [
             _collect_table_metadata(cur, idx, table_name, cols)
             for idx, (table_name, cols) in enumerate(table_columns, start=1)
