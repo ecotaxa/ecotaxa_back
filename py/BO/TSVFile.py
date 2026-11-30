@@ -4,6 +4,7 @@
 #
 import csv
 import datetime
+import math
 import sys
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -948,7 +949,19 @@ class TSVFile(object):
             image_to_write.imgrank = self.compute_next_rank(present_ranks)
         else:
             # The TSV format is float
-            image_to_write.imgrank = int(image_to_write.imgrank)
+            raw_rank = image_to_write.imgrank
+            if (
+                not isinstance(raw_rank, (int, float))
+                or isinstance(raw_rank, bool)
+                or not math.isfinite(raw_rank)
+                or (isinstance(raw_rank, float) and not raw_rank.is_integer())
+                or raw_rank < 0
+                or raw_rank > 32767
+            ):
+                raise ValueError(
+                    f"Invalid image rank {raw_rank} for object {image_to_write.objid}"
+                )
+            image_to_write.imgrank = int(raw_rank)
             if image_to_write.imgrank in present_ranks:
                 raise ValueError(
                     f"Duplicate rank {image_to_write.imgrank} for object {image_to_write.objid}"
@@ -960,6 +973,19 @@ class TSVFile(object):
         )
         if err:
             logger.error(err + ", not copied")
+
+    @staticmethod
+    def _parse_img_rank(csv_val: str) -> Optional[int]:
+        vf = to_float(csv_val)
+        if (
+            vf is None
+            or not math.isfinite(vf)
+            or not vf.is_integer()
+            or vf < 0
+            or vf > 32767
+        ):
+            return None
+        return int(vf)
 
     @staticmethod
     def compute_next_rank(present_ranks: Iterable[int]) -> int:
@@ -1145,8 +1171,7 @@ class TSVFile(object):
                 )
                 rank: int | None
                 if clean_img_rank != "":
-                    vf = to_float(clean_img_rank)
-                    rank = int(vf) if vf is not None else None
+                    rank = self._parse_img_rank(clean_img_rank)
                 else:
                     rank = self.compute_next_rank(
                         chain(obj_local_ranks, obj_existing_ranks)
@@ -1297,6 +1322,16 @@ class TSVFile(object):
                     diag.error(
                         "line %d: Invalid Long. value '%s' for field '%s'. "
                         "Correct range is -180/+180°." % (line_num, csv_val, raw_field),
+                        self.user_loc,
+                    )
+                else:
+                    seen_vals.setdefault(raw_field, LRUCache()).set(raw_val)
+            elif a_field == "img_rank":
+                if self._parse_img_rank(csv_val) is None:
+                    diag.error(
+                        "line %d: Invalid Image Rank value '%s' for field '%s'. "
+                        "Correct range is integer 0..32767."
+                        % (line_num, csv_val, raw_field),
                         self.user_loc,
                     )
                 else:
