@@ -5,7 +5,7 @@
 from typing import List, Optional, Dict
 
 from BO.Training import PredictionInfoT
-from helpers.pydantic import BaseModel, ConfigDict, Field
+from helpers.pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class PredictionReq(BaseModel):
@@ -32,7 +32,6 @@ class PredictionReq(BaseModel):
         title="Features",
         description="The object features AKA free column, to use in the algorithm. "
         "Features must be common to all projects, source ones and destination one.",
-        min_length=1,
     )
     categories: List[int] = Field(
         title="Categories",
@@ -50,6 +49,14 @@ class PredictionReq(BaseModel):
         description="Categories in keys become value one before "
         "launching the ML algorithm. Any unknown value is ignored.",
     )
+
+    @model_validator(mode="after")
+    def check_features_or_scn(self) -> "PredictionReq":
+        if not self.features and not self.use_scn:
+            raise ValueError(
+                "At least one feature must be provided when use_scn is False."
+            )
+        return self
 
     model_config = ConfigDict(
         json_schema_extra={
