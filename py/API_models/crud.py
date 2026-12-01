@@ -761,6 +761,61 @@ class SamplesSearchReq(BaseModel):
     )
 
 
+class SampleMapPointsReq(BaseModel):
+    """
+    The located samples of projects for a map: every sample when they are few, else grouped
+    by latitude/longitude rounded to a number of decimals.
+    """
+
+    project_ids: str = Field(
+        title="Project Ids",
+        description="String containing the list of one or more project id separated by non-num char.",
+        examples=["1,55"],
+    )
+    north: Optional[float] = Field(
+        default=None, title="North", description="Max latitude, none for no limit."
+    )
+    south: Optional[float] = Field(
+        default=None, title="South", description="Min latitude, none for no limit."
+    )
+    west: Optional[float] = Field(
+        default=None,
+        title="West",
+        description="Min longitude, none for no limit. West greater than East is a box across the antimeridian.",
+    )
+    east: Optional[float] = Field(
+        default=None, title="East", description="Max longitude, none for no limit."
+    )
+    max_samples: int = Field(
+        default=2000,
+        ge=0,
+        le=20000,
+        title="Max samples",
+        description="Up to this number of matching samples, every sample is returned, else they are grouped.",
+    )
+    precision: int = Field(
+        default=1,
+        ge=0,
+        le=4,
+        title="Precision",
+        description="Number of decimals of the rounded latitude/longitude, when grouped.",
+    )
+
+
+class SampleMapPointModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    lat: float = Field(title="Latitude", description="Of the sample, or rounded for a group.")
+    lon: float = Field(title="Longitude", description="Of the sample, or rounded for a group.")
+    nb_samples: int = Field(title="Number of samples", description="1 for a single sample.")
+    sample_id: SampleIDT = Field(
+        title="Sample id", description="The sample, or the lowest sample id of the group."
+    )
+    project_ids: List[ProjectIDT] = Field(
+        title="Project ids", description="The distinct projects of the samples, sorted."
+    )
+
+
 class _DBSampleTaxoStatsDescription(DescriptiveModel):
     sample_id: SampleIDT = Field(title="Sample id", description="The sample id.")
     used_taxa = Field(

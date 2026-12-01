@@ -52,6 +52,8 @@ from API_models.crud import (
     CollectionAggregatedRsp,
     CreateCollectionReq,
     CollectionReq,
+    SampleMapPointModel,
+    SampleMapPointsReq,
     SampleModel,
     SamplesSearchReq,
     JobModel,
@@ -2290,6 +2292,39 @@ def samples_search_post(
             "samples search", a_param, a_param in request.query_params, True
         )
     return _samples_search(current_user, req.project_ids, req.id_pattern)
+
+
+@app_router.post(
+    "/samples/map_points",
+    operation_id="samples_map_points",
+    tags=["samples"],
+    response_model=List[SampleMapPointModel],
+)
+def samples_map_points(
+    req: SampleMapPointsReq = Body(...),
+    current_user: Optional[int] = Depends(get_optional_current_user),
+) -> List[SampleMapPointModel]:
+    """
+    **Located samples of projects, for a map.**
+
+    Samples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,
+    every sample is returned with `nb_samples` 1. Beyond, they are grouped by latitude and longitude rounded
+    to `precision` decimals: one point per cell, with its number of samples, lowest sample id and projects.
+    """
+    with SamplesService() as sce:
+        proj_ids = _split_num_list(req.project_ids)
+        with RightsThrower():
+            points = sce.map_points(
+                current_user,
+                proj_ids,
+                req.north,
+                req.south,
+                req.west,
+                req.east,
+                req.max_samples,
+                req.precision,
+            )
+        return [SampleMapPointModel.model_validate(pt) for pt in points]
 
 
 def _samples_search(
