@@ -2,9 +2,10 @@
 # This file is part of Ecotaxa, see license.md in the application root directory for license informations.
 # Copyright (C) 2015-2020  Picheral, Colin, Irisson (UPMC-CNRS)
 #
+import os
 import shutil
 from pathlib import Path, PurePath
-from typing import Optional, Set, Tuple
+from typing import IO, Optional, Set, Tuple
 
 
 class Vault(object):
@@ -66,6 +67,38 @@ class Vault(object):
         dest_img_path: str = folder_path.joinpath(filename).as_posix()
         shutil.copyfile(img_file_path.as_posix(), dest_img_path)
         # Return relative path, unix style
+        sub_path = "%s/%s" % (folder, filename)
+        return sub_path
+
+    def store_image_stream(
+        self,
+        src: IO[bytes],
+        suffix: str,
+        img_id: int,
+        mini: bool = False,
+        chunk_size: int = 1024 * 1024,
+    ) -> str:
+        """
+        Store, i.e. copy, an image from a binary stream into self, with given ID.
+        :return: The image path, relative to root directory.
+        """
+        assert img_id is not None
+        folder, ndx_in_folder = self.address_for_id(img_id)
+        folder_path: Path = self.ensure_exists(folder)
+        filename = "%s%s%s" % (
+            ndx_in_folder,
+            "_mini" if mini else "",
+            suffix,
+        )
+        dest_img_path = folder_path.joinpath(filename)
+        part_img_path = folder_path.joinpath(f"{filename}.part")
+        try:
+            with open(part_img_path, "wb") as dst:
+                shutil.copyfileobj(src, dst, length=chunk_size)
+            os.replace(part_img_path, dest_img_path)
+        except BaseException:
+            part_img_path.unlink(missing_ok=True)
+            raise
         sub_path = "%s/%s" % (folder, filename)
         return sub_path
 
