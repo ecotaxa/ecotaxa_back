@@ -280,6 +280,7 @@ MAX_CAPTCHA_TOKEN_LENGTH = 4096
 # Same values as in fastapi_fixture, which sets them in env before first import of main.py
 CORS_ALLOWED_ORIGINS = https://ecotaxoguide.example.org
 CORS_ALLOWED_ORIGIN_REGEX = ^http://((pkscope|planktoscope)[a-z0-9-]*\\.local|home\\.pkscope|192\\.168\\.4\\.1)(:\\d+)?$
+ENABLE_TECH_IMPORT = true
 """
 
     def write_config(self):
