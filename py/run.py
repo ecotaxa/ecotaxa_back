@@ -65,6 +65,7 @@ def run_gunicorn(with_bg_worker: bool = False) -> None:
             pass
 
         def __init__(self) -> None:
+            self.background_worker: Optional[BackgroundWorker] = None
             self.options = {
                 "worker_class": StandaloneUvicornWorker,
                 "bind": "%s:%s" % ("0.0.0.0", APP_PORT),
@@ -77,10 +78,10 @@ def run_gunicorn(with_bg_worker: bool = False) -> None:
                 # https://stackoverflow.com/questions/54832771/gunicorn-doesnt-kill-worker-even-after-timeout
                 # We have quite long occasional queries so increase from default value of 30 (sec)
                 "timeout": 180,
-                # Kill workers after this number of requests received. Good and simple concept but killing the worker
-                # means eventually killing the running task inside. Idea can be recycled but inside the app itself.
-                # "max_requests": 1024,
-                # "graceful_timeout": 10,
+                # Kill workers after this number of requests received.
+                "max_requests": 12000,  # App serves around 400K requests/day
+                "max_requests_jitter": 2000,
+                "graceful_timeout": 180,
                 # Keep gunicorn silent after start sequence
                 # "accesslog": "-",
                 # "errorlog": "-",
@@ -91,6 +92,9 @@ def run_gunicorn(with_bg_worker: bool = False) -> None:
                 "control_socket_disable": True,
                 # Keep uvicorn loggers
                 "disable_existing_loggers": False,
+                "when_ready": self.when_ready,
+                "post_fork": self.post_fork,
+                "on_exit": self.on_exit,
             }
             self.application = app
             super().__init__()
@@ -107,15 +111,24 @@ def run_gunicorn(with_bg_worker: bool = False) -> None:
         def load(self) -> Any:
             return self.application
 
-    background_worker: Optional[BackgroundWorker] = None
-    if with_bg_worker:
-        background_worker = BackgroundWorker()
+        def when_ready(self, server: Any) -> None:
+            """In master process"""
+            if with_bg_worker:
+                self.background_worker = BackgroundWorker()
 
-    try:
-        EcotaxaApplication().run()
-    finally:
-        if background_worker is not None:
-            background_worker.shutdown()
+        def post_fork(self, server: Any, worker: Any) -> None:
+            from API_operations.helpers.Service import Service
+
+            self.background_worker = None  # Safety
+            Service.close_connections(close=False)
+
+        def on_exit(self, server: Any) -> None:
+            """In master process"""
+            if self.background_worker is not None:
+                self.background_worker.shutdown()
+
+    app = EcotaxaApplication()
+    app.run()
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:

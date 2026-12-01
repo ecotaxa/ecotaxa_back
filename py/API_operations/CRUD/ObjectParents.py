@@ -22,6 +22,8 @@ from BO.Sample import (
     SampleBO,
     DescribedSampleSet,
     SampleTaxoStats,
+    SampleMapPoint,
+    SampleMapPoints,
 )
 from DB.Acquisition import Acquisition
 from DB.Acquisition import AcquisitionIDT, AcquisitionIDListT
@@ -93,6 +95,25 @@ class SamplesService(Service):
         # mappings = ProjectMapping().load_from_project(project)
         # ret.map_free_columns(mappings.sample_mappings)
         return list(sample_set.list())
+
+    def map_points(
+        self,
+        current_user_id: Optional[UserIDT],
+        project_ids: ProjectIDListT,
+        north: Optional[float],
+        south: Optional[float],
+        west: Optional[float],
+        east: Optional[float],
+        max_samples: int,
+        precision: int,
+    ) -> List[SampleMapPoint]:
+        # Same security check as search: many projects, constant number of queries, recent projects unchanged
+        if current_user_id is None:
+            RightsBO.anonymous_wants_read_all(self.ro_session, project_ids)
+        else:
+            RightsBO.user_wants_read_all(self.session, current_user_id, project_ids)
+        points = SampleMapPoints(self.ro_session, project_ids, north, south, west, east)
+        return points.points(max_samples, precision)
 
     def read_taxo_stats(
         self, current_user_id: Optional[UserIDT], sample_ids: SampleIDListT

@@ -3789,6 +3789,57 @@
         }
       }
     },
+    "/samples/map_points":{
+      "post":{
+        "tags":[
+          "samples"
+        ],
+        "summary":"Samples Map Points",
+        "description":"**Located samples of projects, for a map.**\n\nSamples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,\nevery sample is returned with `nb_samples` 1. Beyond, they are grouped by latitude and longitude rounded\nto `precision` decimals: one point per cell, with its number of samples, lowest sample id and projects.",
+        "operationId":"samples_map_points",
+        "requestBody":{
+          "content":{
+            "application/json":{
+              "schema":{
+                "$ref":"#/components/schemas/SampleMapPointsReq"
+              }
+            }
+          },
+          "required":true
+        },
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "items":{
+                    "$ref":"#/components/schemas/SampleMapPointModel"
+                  },
+                  "type":"array",
+                  "title":"Response Samples Map Points"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ]
+      }
+    },
     "/sample_set/taxo_stats":{
       "get":{
         "tags":[
@@ -8670,7 +8721,7 @@
               "type":"string"
             },
             "type":"object",
-            "title":"User status",
+            "title":"User type",
             "description":"Application User type values",
             "default":{
               "guest":"guest",
@@ -10719,7 +10770,6 @@
               "type":"string"
             },
             "type":"array",
-            "minItems":1,
             "title":"Features",
             "description":"The object features AKA free column, to use in the algorithm. Features must be common to all projects, source ones and destination one."
           },
@@ -11739,6 +11789,103 @@
         "type":"object",
         "title":"ResetPasswordReq",
         "description":"Minimal user information need to reset the password"
+      },
+      "SampleMapPointModel":{
+        "properties":{
+          "lat":{
+            "type":"number",
+            "title":"Latitude",
+            "description":"Of the sample, or rounded for a group."
+          },
+          "lon":{
+            "type":"number",
+            "title":"Longitude",
+            "description":"Of the sample, or rounded for a group."
+          },
+          "nb_samples":{
+            "type":"integer",
+            "title":"Number of samples",
+            "description":"1 for a single sample."
+          },
+          "sample_id":{
+            "type":"integer",
+            "title":"Sample id",
+            "description":"The sample, or the lowest sample id of the group."
+          },
+          "project_ids":{
+            "items":{
+              "type":"integer"
+            },
+            "type":"array",
+            "title":"Project ids",
+            "description":"The distinct projects of the samples, sorted."
+          }
+        },
+        "type":"object",
+        "required":[
+          "lat",
+          "lon",
+          "nb_samples",
+          "sample_id",
+          "project_ids"
+        ],
+        "title":"SampleMapPointModel"
+      },
+      "SampleMapPointsReq":{
+        "properties":{
+          "project_ids":{
+            "type":"string",
+            "title":"Project Ids",
+            "description":"String containing the list of one or more project id separated by non-num char.",
+            "example":"1,55"
+          },
+          "north":{
+            "title":"North",
+            "description":"Max latitude, none for no limit.",
+            "type":"number",
+            "nullable":true
+          },
+          "south":{
+            "title":"South",
+            "description":"Min latitude, none for no limit.",
+            "type":"number",
+            "nullable":true
+          },
+          "west":{
+            "title":"West",
+            "description":"Min longitude, none for no limit. West greater than East is a box across the antimeridian.",
+            "type":"number",
+            "nullable":true
+          },
+          "east":{
+            "title":"East",
+            "description":"Max longitude, none for no limit.",
+            "type":"number",
+            "nullable":true
+          },
+          "max_samples":{
+            "type":"integer",
+            "maximum":20000.0,
+            "minimum":0.0,
+            "title":"Max samples",
+            "description":"Up to this number of matching samples, every sample is returned, else they are grouped.",
+            "default":2000
+          },
+          "precision":{
+            "type":"integer",
+            "maximum":4.0,
+            "minimum":0.0,
+            "title":"Precision",
+            "description":"Number of decimals of the rounded latitude/longitude, when grouped.",
+            "default":1
+          }
+        },
+        "type":"object",
+        "required":[
+          "project_ids"
+        ],
+        "title":"SampleMapPointsReq",
+        "description":"The located samples of projects for a map: every sample when they are few, else grouped\nby latitude/longitude rounded to a number of decimals."
       },
       "SampleModel":{
         "properties":{

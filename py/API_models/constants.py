@@ -102,7 +102,7 @@ class Constants(BaseModel):
         examples=[{"blocked": -1, "inactive": 0, "active": 1, "pending": 2}],
     )
     user_type: Dict[str, str] = Field(
-        title="User status",
+        title="User type",
         description="Application User type values",
         default={st.name: st.value for st in UserType},
         examples=[{"guest": "guest"}],
