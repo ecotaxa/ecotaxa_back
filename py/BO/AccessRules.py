@@ -72,6 +72,10 @@ class Rule:
     token: Token
     refusal: Refusal
     description: str
+    # The email token the route also accepts from a caller without account:
+    # "registration" or "reset" (EMAIL_TOKEN_SUBJECTS_PLAN.md). The probe has no such
+    # subject yet: for the probed subjects, the rule answers as without it.
+    email_token: str = ""
 
 
 # --------------------------------------------------------------------------- #
@@ -145,6 +149,14 @@ _CATALOG = (
          "Export without images: Annotate privilege, or any user if the project is OPEN."),
     Rule("PROJECT_EXPORT_FULL", ACT_EXPORT_FULL, _R.PROJECT, _T.REQUIRED, _F.DENY,
          "Export with images / backup: Manage privilege, or any user if the project is OPEN."),
+    # Callers with an email token instead of an account (EMAIL_TOKEN_SUBJECTS_PLAN.md)
+    Rule("LOGGED_IN_OR_REGISTRANT", None, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
+         "Any active user, or a caller with a valid registration token.", "registration"),
+    Rule("USERS_ADMIN_OR_REGISTRANT", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
+         "Users administrators, or a caller with a valid registration token (own account).", "registration"),
+    Rule("PASSWORD_RESET", None, _R.NONE, _T.OPTIONAL, _F.DENY,
+         "Anyone asks for a reset (captcha), a caller with a valid reset token sets the password; "
+         "logged-in callers get 422.", "reset"),
 )  # fmt: skip
 
 RULES: Dict[str, Rule] = {r.name: r for r in _CATALOG}
