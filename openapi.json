@@ -2,7 +2,7 @@
   "openapi":"3.0.2",
   "info":{
     "title":"EcoTaxa",
-    "version":"0.0.58"
+    "version":"0.0.59"
   },
   "servers":[
     {
