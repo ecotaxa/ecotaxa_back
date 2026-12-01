@@ -10,6 +10,7 @@ from DB.Project import Project
 from DB.ProjectPrivilege import ProjectPrivilege
 from DB.User import User, Role, UserStatus
 from DB.helpers.ORM import Session, any_, select
+from .AccessShadow import shadow_check
 from .Preferences import Preferences
 from .ProjectPrivilege import ProjectPrivilegeBO
 
@@ -33,6 +34,17 @@ class Action(IntEnum):
 ACTION_TO_PRIV = {Action.ADMINISTRATE: ProjectPrivilegeBO.MANAGE}
 NOT_AUTHORIZED = "Not authorized"
 NOT_FOUND = "Not found"
+
+# Shadow mode (BO.AccessShadow): the export flavours as AccessControl names them
+_EXPORT_ACTION = {
+    Action.ADMINISTRATE: Action.EXPORT_FULL,
+    Action.ANNOTATE: Action.EXPORT,
+    Action.READ: Action.EXPORT,
+}
+_ROLE_ACTION = {
+    Role.APP_ADMINISTRATOR: Action.ADMINISTRATE_APP,
+    Role.USERS_ADMINISTRATOR: Action.ADMINISTRATE_USERS,
+}
 
 
 class RightsBO(object):
@@ -64,6 +76,14 @@ class RightsBO(object):
             return user
 
     @staticmethod
+    @shadow_check(
+        lambda session, user_id, action, prj_id, **_: (
+            session,
+            user_id,
+            action,
+            ("project", prj_id),
+        )
+    )
     def user_wants(
         session: Session,
         user_id: int,
@@ -138,6 +158,11 @@ class RightsBO(object):
         return {projid: access for projid, access in session.execute(qry)}
 
     @staticmethod
+    @shadow_check(
+        lambda session, user_id, prj_ids: (
+            (session, user_id, Action.READ, ("projects", prj_ids)) if prj_ids else None
+        )
+    )
     def user_wants_read_all(session: Session, user_id: int, prj_ids: List[int]) -> None:
         """
         Same as user_wants(READ) on each project, in the same order so with the same error,
@@ -161,6 +186,13 @@ class RightsBO(object):
                 ), NOT_AUTHORIZED
 
     @staticmethod
+    @shadow_check(
+        lambda session, user_id, action, prj_id, **_: (
+            (session, user_id, _EXPORT_ACTION[action], ("project", prj_id))
+            if action in _EXPORT_ACTION
+            else None
+        )
+    )
     def user_wants_export(
         session: Session,
         user_id: int,
@@ -242,6 +274,9 @@ class RightsBO(object):
         return ""
 
     @staticmethod
+    @shadow_check(
+        lambda session, user_id: (session, user_id, Action.CREATE_PROJECT, ("global",))
+    )
     def user_wants_create_project(session: Session, user_id: int) -> User:
         """
         Check rights for the user to do this specific action.
@@ -295,6 +330,9 @@ class RightsBO(object):
         user.roles.extend(roles)
 
     @staticmethod
+    @shadow_check(
+        lambda session, action, prj_id: (session, None, action, ("project", prj_id))
+    )
     def anonymous_wants(session: Session, action: Action, prj_id: int) -> Project:
         """
         Check rights for an anonymous user to do this action.
@@ -309,6 +347,11 @@ class RightsBO(object):
         return project
 
     @staticmethod
+    @shadow_check(
+        lambda session, prj_ids: (
+            (session, None, Action.READ, ("projects", prj_ids)) if prj_ids else None
+        )
+    )
     def anonymous_wants_read_all(session: Session, prj_ids: List[int]) -> None:
         """
         Same as anonymous_wants(READ) on each project, in a single query.
@@ -320,6 +363,13 @@ class RightsBO(object):
             assert accesses.get(prj_id) == AccessLevelEnum.OPEN.value, NOT_AUTHORIZED
 
     @staticmethod
+    @shadow_check(
+        lambda session, user_id, role: (
+            (session, user_id, _ROLE_ACTION[role], ("global",))
+            if role in _ROLE_ACTION
+            else None
+        )
+    )
     def user_has_role(session: Session, user_id: int, role: str) -> User:
         """
         Check user role. Should be temporary until a proper action is defined, e.g. refresh taxo tree.
@@ -333,6 +383,9 @@ class RightsBO(object):
         return user
 
     @staticmethod
+    @shadow_check(
+        lambda session, user_id: (session, user_id, Action.CREATE_TAXON, ("global",))
+    )
     def user_can_add_taxonomy(session: Session, user_id: int) -> User:
         """
         A user can add a taxonomy entry, if he/she is admin on the whole app

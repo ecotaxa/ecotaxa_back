@@ -50,7 +50,7 @@ from BO.ProjectPrivilege import ProjectPrivilegeBO
 from BO.Rights import Action, RightsBO
 from DB.Project import Project, ProjectIDT
 from DB.User import Role, User, UserStatus
-from DB.helpers.ORM import Session
+from DB.helpers.ORM import Session, any_, select
 
 # Sentinel assertion messages -- identical to BO.Rights so, once this module is
 # wired in, the HTTP mapping (RightsThrower -> 403/404) and the tests that assert
@@ -400,16 +400,29 @@ class AccessControl:
         prj_ids = self._project_ids(resource)
         assert prj_ids, "Empty project set"
         usr = subject.user(self.session)
+        # A constant number of queries whatever the size of the set (e.g. the global map).
+        # A single project comes from the session's identity map when already loaded.
+        projects: Dict[ProjectIDT, Project] = {}
+        if len(prj_ids) == 1:
+            one = self.session.get(Project, prj_ids[0])
+            if one is not None:
+                projects[one.projid] = one
+        else:
+            projects = {
+                prj.projid: prj
+                for prj in self.session.scalars(
+                    select(Project).where(Project.projid == any_(prj_ids))
+                )
+            }
+        privs_by_prj: Dict[ProjectIDT, Set[str]] = {}
+        for a_priv in usr.privs_on_projects if usr is not None else ():
+            privs_by_prj.setdefault(a_priv.projid, set()).add(a_priv.privilege)
         last: Decision = Decision(False, reason=NOT_FOUND)
         for prj_id in prj_ids:
-            project: Optional[Project] = self.session.get(Project, prj_id)
+            project: Optional[Project] = projects.get(prj_id)
             if project is None:
                 return Decision(False, user=usr, project=None, reason=NOT_FOUND)
-            privs = {
-                p.privilege
-                for p in (usr.privs_on_projects if usr is not None else ())
-                if p.projid == prj_id
-            }
+            privs = privs_by_prj.get(prj_id, set())
             facts = subject.facts(self.session, project_privileges=privs)
             allowed = decide_project(facts, project.access, action)
             last = Decision(
