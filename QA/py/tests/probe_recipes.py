@@ -345,6 +345,7 @@ RECIPES: Dict[str, Recipe] = {
     "samples_search_post": Recipe(
         lambda w, t, l: post("/samples/search", json={"project_ids": t.ids, "id_pattern": ""})
     ),
+    "samples_map_points": Recipe(lambda w, t, l: post("/samples/map_points", json={"project_ids": t.ids})),
     "sample_set_get_stats": Recipe(
         lambda w, t, l: get("/sample_set/taxo_stats", sample_ids=",".join(map(str, t.sample_ids)))
     ),

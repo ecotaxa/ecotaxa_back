@@ -64,7 +64,7 @@ RESOURCE_RULES: List[Tuple[str, str]] = [
     (r"^/object_set/predict$", "project"),
     (r"^/object_set/", "object_set"),
     (r"^/(acquisition|sample|process)_set/update", "projects (of the parents)"),
-    (r"^/(samples|acquisitions)/search|^/sample_set/", "projects"),
+    (r"^/(samples|acquisitions)/search|^/samples/map_points|^/sample_set/", "projects"),
     (r"^/(object|sample|acquisition|process)/\{", "project (of the entity)"),
 ]
 JOB_RESOURCES = {"DarwinCoreExport": "projects"}
