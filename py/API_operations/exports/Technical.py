@@ -86,7 +86,11 @@ class Technical(JobServiceBase):
             self.project_id,
         )
         produced_path = self.out_path / self.out_file_name
-        dumper = TechnicalDump(self.project_id, self.config.vault_dir())
+        dumper = TechnicalDump(
+            self.project_id,
+            self.config.vault_dir(),
+            app_website=self.config.get_account_validation_url(),
+        )
         row_counts = dumper.dump_project(
             produced_path,
             progress_start=1,

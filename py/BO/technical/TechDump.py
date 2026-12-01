@@ -34,7 +34,7 @@ from DB.ProjectPrivilege import ProjectPrivilege
 from DB.ProjectVariables import ProjectVariables
 from DB.Sample import Sample
 from DB.TaxoRecast import TaxoRecast
-from DB.Taxonomy import Taxonomy
+from DB.Taxonomy import Taxonomy, TaxonomyChangeLog
 from DB.Training import Training
 from DB.User import Organization, User
 from DB.UserPreferences import UserPreferences
@@ -108,9 +108,11 @@ class TechnicalDump:
         self,
         project_id: ProjectIDT,
         vault_dir: str,
+        app_website: str,
     ):
         self.project_id: ProjectIDT = int(project_id)
         self.vault_dir = vault_dir
+        self.app_website: str = app_website
         self._log_prefix: str = f"Dumping {self.project_id}: "
 
     @staticmethod
@@ -194,7 +196,11 @@ class TechnicalDump:
             f"SELECT classif_id FROM {PredictionHisto.__tablename__} "
             f"WHERE object_id <@ obj_in_prj({projid}) AND classif_id IS NOT NULL "
             f"UNION "
-            f"SELECT id FROM {ProjectTaxoStat.__tablename__} WHERE projid = {projid}"
+            f"SELECT id FROM {ProjectTaxoStat.__tablename__} WHERE projid = {projid} "
+            f"UNION "
+            f"SELECT from_id FROM {TaxonomyChangeLog.__tablename__} WHERE project_id = {projid} "
+            f"UNION "
+            f"SELECT to_id FROM {TaxonomyChangeLog.__tablename__} WHERE project_id = {projid}"
         )
         return [
             (
@@ -317,6 +323,10 @@ class TechnicalDump:
                 PredictionHisto.__tablename__,
                 f"SELECT {qcols(PredictionHisto)} FROM {PredictionHisto.__tablename__} WHERE object_id <@ obj_in_prj({projid})",
             ),
+            (
+                TaxonomyChangeLog.__tablename__,
+                f"SELECT {qcols(TaxonomyChangeLog)} FROM {TaxonomyChangeLog.__tablename__} WHERE project_id = {projid}",
+            ),
         ]
 
     def _collect_schema_metadata(
@@ -329,7 +339,9 @@ class TechnicalDump:
             (table_name, self._model_columns(self._MODEL_BY_TABLE[table_name]))
             for table_name, _select_sql in queries
         ]
-        return build_schema_metadata(cur, self.project_id, table_columns)
+        return build_schema_metadata(
+            cur, self.project_id, table_columns, app_website=self.app_website
+        )
 
     def _spool_vault_image_rows(self, raw_conn: Any, image_rows_file: IO[str]) -> None:
         """
@@ -453,11 +465,6 @@ class TechnicalDump:
     ) -> Dict[str, int]:
         total_tables = len(queries)
         row_counts: Dict[str, int] = {}
-        restore_lines: List[str] = [
-            f"-- Technical project dump for projid={self.project_id}",
-            "-- Includes referenced rows from instrument, organizations, users, taxonomy, and collection.",
-            "-- Run with: psql -v ON_ERROR_STOP=1 -f restore.sql",
-        ]
 
         # A single REPEATABLE READ transaction guarantees that all table COPYs,
         # the schema metadata and the vault image list come from the same
@@ -486,12 +493,6 @@ class TechnicalDump:
                             tfile, cur, copy_filename, select_sql
                         )
                         row_counts[table_name] = rows_in_table
-                        quoted_cols = self._quoted_columns(
-                            self._MODEL_BY_TABLE[table_name]
-                        )
-                        restore_lines.append(
-                            f"\\copy {table_name} ({quoted_cols}) FROM '{copy_filename}'"
-                        )
                         logger.info(
                             "%sDumped %d rows from %s into %s",
                             self._log_prefix,
@@ -506,8 +507,6 @@ class TechnicalDump:
             finally:
                 raw_conn.rollback()
 
-        restore_bytes = ("\n".join(restore_lines) + "\n").encode("utf-8")
-        self._add_bytes_to_tar(tfile, "restore.sql", restore_bytes)
         return row_counts
 
     @staticmethod
@@ -517,6 +516,8 @@ class TechnicalDump:
     ) -> None:
         if not extra_files:
             return
+        for handler in logger.handlers:
+            handler.flush()
         for src_path, arcname in extra_files:
             if src_path.exists():
                 tfile.add(src_path, arcname=arcname)
@@ -570,12 +571,13 @@ class TechnicalDump:
                 total_image_rows=row_counts.get(Image.__tablename__, 0),
             )
 
+            logger.info(
+                "%sFinished dump (%d total rows in %.1fs)",
+                self._log_prefix,
+                sum(row_counts.values()),
+                time.monotonic() - started_at,
+            )
+
             self._add_extra_files(tfile, extra_files)
 
-        logger.info(
-            "%sFinished dump (%d total rows in %.1fs)",
-            self._log_prefix,
-            sum(row_counts.values()),
-            time.monotonic() - started_at,
-        )
         return row_counts

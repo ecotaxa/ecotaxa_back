@@ -20,7 +20,7 @@ from DB.ProjectPrivilege import ProjectPrivilege
 from DB.ProjectVariables import ProjectVariables
 from DB.Sample import SAM_PRJ_OFFSET, Sample
 from DB.TaxoRecast import TaxoRecast
-from DB.Taxonomy import Taxonomy
+from DB.Taxonomy import Taxonomy, TaxonomyChangeLog
 from DB.Training import Training
 from DB.User import Organization, User
 from DB.UserPreferences import UserPreferences
@@ -64,6 +64,7 @@ class TableDumpConfig:
     col_offsets: Mapping[str, Optional[int]] = field(default_factory=dict)
     conflict_tolerant: bool = False
     regenerate_pk: Optional[Tuple[str, Optional[str]]] = None
+    fk_remaps: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def table_name(self) -> str:
@@ -74,14 +75,26 @@ class TableDumpConfig:
 TABLE_DUMP_CONFIGS: Tuple[TableDumpConfig, ...] = (
     TableDumpConfig(Instrument, conflict_tolerant=True),
     TableDumpConfig(Organization, conflict_tolerant=True),
-    TableDumpConfig(User, conflict_tolerant=True),
+    TableDumpConfig(
+        User,
+        conflict_tolerant=True,
+        fk_remaps={"organization_id": Organization.__tablename__},
+    ),
     TableDumpConfig(Taxonomy, conflict_tolerant=True),
-    TableDumpConfig(Collection, conflict_tolerant=True),
+    TableDumpConfig(
+        Collection,
+        conflict_tolerant=True,
+        fk_remaps={
+            "provider_user_id": User.__tablename__,
+            "contact_user_id": User.__tablename__,
+        },
+    ),
     TableDumpConfig(Project, col_offsets={"projid": None}),
     TableDumpConfig(
         ProjectPrivilege,
         col_offsets={"projid": None},
         regenerate_pk=(ProjectPrivilege.id.name, "nextval('seq_projectspriv')"),
+        fk_remaps={"member": User.__tablename__},
     ),
     TableDumpConfig(ProjectTaxoStat, col_offsets={"projid": None}),
     TableDumpConfig(ProjectVariables, col_offsets={"project_id": None}),
@@ -89,13 +102,23 @@ TABLE_DUMP_CONFIGS: Tuple[TableDumpConfig, ...] = (
         TaxoRecast,
         col_offsets={"project_id": None},
         regenerate_pk=(TaxoRecast.recast_id.name, None),
+        fk_remaps={"collection_id": Collection.__tablename__},
     ),
-    TableDumpConfig(CollectionProject, col_offsets={"project_id": None}),
-    TableDumpConfig(UserPreferences, col_offsets={"project_id": None}),
+    TableDumpConfig(
+        CollectionProject,
+        col_offsets={"project_id": None},
+        fk_remaps={"collection_id": Collection.__tablename__},
+    ),
+    TableDumpConfig(
+        UserPreferences,
+        col_offsets={"project_id": None},
+        fk_remaps={"user_id": User.__tablename__},
+    ),
     TableDumpConfig(
         Training,
         col_offsets={"projid": None},
         conflict_tolerant=True,
+        fk_remaps={"training_author": User.__tablename__},
     ),
     TableDumpConfig(
         Sample,
@@ -109,6 +132,7 @@ TABLE_DUMP_CONFIGS: Tuple[TableDumpConfig, ...] = (
     TableDumpConfig(
         ObjectHeader,
         col_offsets={"objid": OBJ_PRJ_OFFSET, "acquisid": ACQ_PRJ_OFFSET},
+        fk_remaps={"classif_who": User.__tablename__},
     ),
     TableDumpConfig(
         ObjectFields,
@@ -121,8 +145,75 @@ TABLE_DUMP_CONFIGS: Tuple[TableDumpConfig, ...] = (
         },
     ),
     TableDumpConfig(ImageFile),
-    TableDumpConfig(ObjectsClassifHisto, col_offsets={"objid": OBJ_PRJ_OFFSET}),
+    TableDumpConfig(
+        ObjectsClassifHisto,
+        col_offsets={"objid": OBJ_PRJ_OFFSET},
+        fk_remaps={"classif_who": User.__tablename__},
+    ),
     TableDumpConfig(ObjectCNNFeatureVector, col_offsets={"objcnnid": OBJ_PRJ_OFFSET}),
-    TableDumpConfig(Prediction, col_offsets={"object_id": OBJ_PRJ_OFFSET}),
-    TableDumpConfig(PredictionHisto, col_offsets={"object_id": OBJ_PRJ_OFFSET}),
+    TableDumpConfig(
+        Prediction,
+        col_offsets={"object_id": OBJ_PRJ_OFFSET},
+        fk_remaps={"training_id": Training.__tablename__},
+    ),
+    TableDumpConfig(
+        PredictionHisto,
+        col_offsets={"object_id": OBJ_PRJ_OFFSET},
+        fk_remaps={"training_id": Training.__tablename__},
+    ),
+    TableDumpConfig(TaxonomyChangeLog, col_offsets={"project_id": None}),
 )
+
+
+# Natural-key remapping for conflict-tolerant reference/shared tables during import.
+#
+# Goal:
+#   When importing a technical archive into a different EcoTaxa instance, shared
+#   entities (organizations, users, collections, trainings) may already exist in
+#   the target database under a different surrogate primary key, or an unrelated
+#   row may already occupy the archived primary key. Blindly doing
+#   `ON CONFLICT DO NOTHING` would silently drop the row and leave downstream
+#   foreign keys pointing to the wrong entity (or failing with FK violations).
+#
+#   Instead, `TechImport` resolves each archived row by its natural key into a
+#   temporary `_id_map_<table>(old_id, new_id)` table:
+#     1. If a target row (`tgt`) matches the staging row (`t`) on `match_cond`,
+#        the archived row is not inserted and `old_id` is mapped to `tgt.<pk_col>`.
+#     2. Otherwise, the row is inserted, keeping `old_id` if free in `tgt` or
+#        allocating a fresh ID from `seq_name` if `old_id` is already taken.
+#     3. Any `old_id <> new_id` mapping is propagated to dependent tables via
+#        `TableDumpConfig.fk_remaps`.
+#
+# Format:
+#   table_name -> (pk_col, seq_name, match_cond)
+#     - pk_col: surrogate primary key column name
+#     - seq_name: PostgreSQL sequence used when a fresh pk_col must be allocated
+#     - match_cond: SQL predicate joining staging alias `t` with target alias `tgt`
+NATURAL_KEY_REMAP: Mapping[str, Tuple[str, str, str]] = {
+    Organization.__tablename__: ("id", "organizations_id_seq", "tgt.name = t.name"),
+    User.__tablename__: ("id", "seq_users", "tgt.email = t.email"),
+    Collection.__tablename__: ("id", "collection_id_seq", "tgt.title = t.title"),
+    Training.__tablename__: (
+        "training_id",
+        "training_training_id_seq",
+        "tgt.projid = t.projid AND tgt.training_start = t.training_start AND t.projid IS NOT NULL",
+    ),
+}
+
+
+# Primary-key conflict ignore for globally shared reference tables during import.
+#
+# Goal:
+#   Unlike surrogate-keyed entities in `NATURAL_KEY_REMAP`, some reference tables
+#   use canonical, instance-independent primary keys (`Instrument.instrument_id`
+#   is a natural string key; `Taxonomy.id` is a globally synchronized EcoTaxoServer
+#   taxon ID). When importing into another instance where these rows already exist,
+#   they share the exact same primary key and can safely be skipped via
+#   `ON CONFLICT (<pk_col>) DO NOTHING` without remapping downstream foreign keys.
+#
+# Format:
+#   table_name -> pk_col (primary key column name used in the ON CONFLICT clause)
+CONFLICT_IGNORE_PK: Mapping[str, str] = {
+    Instrument.__tablename__: Instrument.instrument_id.name,
+    Taxonomy.__tablename__: Taxonomy.id.name,
+}
