@@ -28,15 +28,15 @@ def _assert_technical_archive(
         ordered_names = tf.getnames()
         assert ordered_names[0] == "0_metadata.json"
         names = set(ordered_names)
-        assert "restore.sql" in names
 
         meta_member = tf.extractfile("0_metadata.json")
         assert meta_member is not None
         metadata = json.loads(meta_member.read().decode("utf-8"))
         assert metadata["project_id"] == prj_id
         assert metadata["format"] == "pg_copy_tar_zst"
+        assert metadata["app_website"] == "https://my.real.site:443/"
         assert metadata["postgres_version"]
-        assert len(metadata["tables"]) == 24
+        assert len(metadata["tables"]) == 25
         assert metadata["tables"][0]["name"] == "instrument"
         assert metadata["tables"][0]["copy_file"] == "01_instrument.copy"
         assert metadata["tables"][0]["primary_key"] == ["instrument_id"]
@@ -48,6 +48,10 @@ def _assert_technical_archive(
         assert len(obj_head_meta["foreign_keys"]) > 0
         if expected_log is not None:
             assert expected_log in names
+            log_member = tf.extractfile(expected_log)
+            assert log_member is not None
+            log_text = log_member.read().decode("utf-8")
+            assert "Finished dump" in log_text
         for expected_copy in (
             "01_instrument.copy",
             "02_organizations.copy",
@@ -66,6 +70,7 @@ def _assert_technical_archive(
             "19_images.copy",
             "23_prediction.copy",
             "24_prediction_histo.copy",
+            "25_taxo_change_log.copy",
         ):
             assert expected_copy in names
 
@@ -88,20 +93,6 @@ def _assert_technical_archive(
         assert [c["name"] for c in projects_meta["columns"]] == [
             c.name for c in Project.__table__.columns
         ]
-
-        restore_member = tf.extractfile("restore.sql")
-        assert restore_member is not None
-        restore_sql = restore_member.read().decode("utf-8")
-        assert "\\copy instrument (" in restore_sql
-        assert "FROM '01_instrument.copy'" in restore_sql
-        assert "\\copy users (" in restore_sql
-        assert "FROM '03_users.copy'" in restore_sql
-        assert "\\copy taxonomy (" in restore_sql
-        assert "FROM '04_taxonomy.copy'" in restore_sql
-        assert "\\copy projects (" in restore_sql
-        assert "FROM '06_projects.copy'" in restore_sql
-        assert "\\copy prediction_histo (" in restore_sql
-        assert "FROM '24_prediction_histo.copy'" in restore_sql
 
         vault_files = [n for n in names if n.startswith("vault/")]
         assert len(vault_files) > 0
@@ -184,7 +175,11 @@ def test_technical_export_no_idle_in_transaction_during_vault_copy(
             "get_raw_psycopg_connection",
             staticmethod(_get_raw_with_timeout),
         )
-        dumper = TechnicalDump(prj_id, sce.config.vault_dir())
+        dumper = TechnicalDump(
+            prj_id,
+            sce.config.vault_dir(),
+            app_website=sce.config.get_account_validation_url(),
+        )
         archive_path = tmp_path / "export.tar.zst"
         dumper.dump_project(archive_path)
         assert sce.ro_session.execute(text("SELECT 1")).scalar() == 1
@@ -206,7 +201,11 @@ def test_technical_export_no_consecutive_duplicate_progress_cb(
     calls: list[tuple[int, str]] = []
 
     with Technical(prj_id) as sce:
-        dumper = TechnicalDump(prj_id, sce.config.vault_dir())
+        dumper = TechnicalDump(
+            prj_id,
+            sce.config.vault_dir(),
+            app_website=sce.config.get_account_validation_url(),
+        )
         archive_path = tmp_path / "export.tar.zst"
         dumper.dump_project(
             archive_path,

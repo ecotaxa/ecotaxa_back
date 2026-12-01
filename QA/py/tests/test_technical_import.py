@@ -1211,3 +1211,211 @@ def test_technical_import_warns_on_alembic_version_mismatch(fastapi):
         ), log_lines
     finally:
         mismatch_path.unlink(missing_ok=True)
+
+
+def test_technical_import_rejects_duplicate_metadata(fastapi):
+    prj_id = do_test_import(fastapi, "Dup metadata project")
+    zst_bytes = _export_technical_archive(fastapi, prj_id)
+
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    dup_name = f"test_tek_{prj_id}_dup_meta.tar.zst"
+    dup_path = user_root / dup_name
+    tar_bytes = zstd.decompress(zst_bytes)
+    with tarfile.open(fileobj=BytesIO(tar_bytes), mode="r:") as src_tf:
+        with tarfile.open(name=dup_path, mode="w:zst") as dst_tf:
+            for member in src_tf:
+                if not member.isfile():
+                    continue
+                f = src_tf.extractfile(member)
+                assert f is not None
+                data = f.read()
+                ti = tarfile.TarInfo(name=member.name)
+                ti.size = len(data)
+                dst_tf.addfile(ti, BytesIO(data))
+                if member.name.lstrip("./") == "0_metadata.json":
+                    ti2 = tarfile.TarInfo(name="0_metadata.json")
+                    ti2.size = len(data)
+                    dst_tf.addfile(ti2, BytesIO(data))
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        job = _run_technical_import(fastapi, dup_name)
+        _assert_import_failed(fastapi, job, "Duplicate 0_metadata.json")
+    finally:
+        dup_path.unlink(missing_ok=True)
+
+
+def test_technical_import_rejects_schema_drift(fastapi):
+    prj_id = do_test_import(fastapi, "Schema drift project")
+    zst_bytes = _export_technical_archive(fastapi, prj_id)
+
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    drift_name = f"test_tek_{prj_id}_schema_drift.tar.zst"
+    drift_path = user_root / drift_name
+
+    def _add_unknown_col(meta):
+        for tbl in meta["tables"]:
+            if tbl["name"] == "projects":
+                tbl["columns"].append({"name": "nonexistent_col_xyz", "type": "text"})
+
+    _rewrite_metadata_in_archive(zst_bytes, drift_path, _add_unknown_col)
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        job = _run_technical_import(fastapi, drift_name)
+        _assert_import_failed(fastapi, job, "Schema mismatch for table 'projects': unknown column(s) nonexistent_col_xyz")
+    finally:
+        drift_path.unlink(missing_ok=True)
+
+
+def test_technical_import_handles_corrupted_zstd(fastapi):
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    bad_name = "test_tek_corrupt.tar.zst"
+    bad_path = user_root / bad_name
+    bad_path.write_bytes(b"not a valid zstd stream at all")
+    try:
+        job = _run_technical_import(fastapi, bad_name)
+        assert job.state == "E", job
+        assert len(job.errors) == 1
+    finally:
+        bad_path.unlink(missing_ok=True)
+
+
+def test_technical_import_remaps_natural_key_id_mismatch(fastapi):
+    from BO.Rights import RightsBO
+    from API_operations.helpers.Service import Service
+    from sqlalchemy import text
+
+    prj_id = do_test_import(fastapi, "Natural key remap project")
+    zst_bytes = _export_technical_archive(fastapi, prj_id)
+
+    # Rewrite 02_organizations.copy, 03_users.copy, and 07_projectspriv.copy
+    # so that the existing admin user/org in the archive has a different numeric ID
+    # (99991 / 99992) while keeping the same name/email.
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    remap_name = f"test_tek_{prj_id}_natkey_remap.tar.zst"
+    remap_path = user_root / remap_name
+
+    with Service() as sce:
+        row = sce.session.execute(
+            text("SELECT id, organization_id FROM users WHERE id = :uid"),
+            {"uid": ADMIN_USER_ID},
+        ).fetchone()
+        assert row is not None
+        real_uid, real_org_id = int(row[0]), row[1]
+
+    fake_uid = 99991
+    fake_org_id = 99992
+
+    tar_bytes = zstd.decompress(zst_bytes)
+    with tarfile.open(fileobj=BytesIO(tar_bytes), mode="r:") as src_tf:
+        with tarfile.open(name=remap_path, mode="w:zst") as dst_tf:
+            for member in src_tf:
+                if not member.isfile():
+                    continue
+                f = src_tf.extractfile(member)
+                assert f is not None
+                data = f.read()
+                mname = member.name.lstrip("./")
+                if mname == "02_organizations.copy" and real_org_id is not None:
+                    lines = data.decode("utf-8").splitlines(keepends=True)
+                    new_lines = []
+                    for ln in lines:
+                        parts = ln.split("\t")
+                        if parts and parts[0] == str(real_org_id):
+                            parts[0] = str(fake_org_id)
+                        new_lines.append("\t".join(parts))
+                    data = "".join(new_lines).encode("utf-8")
+                elif mname == "03_users.copy":
+                    lines = data.decode("utf-8").splitlines(keepends=True)
+                    new_lines = []
+                    for ln in lines:
+                        parts = ln.split("\t")
+                        if parts and parts[0] == str(real_uid):
+                            parts[0] = str(fake_uid)
+                            if real_org_id is not None and len(parts) > 7 and parts[7] == str(real_org_id):
+                                parts[7] = str(fake_org_id)
+                        new_lines.append("\t".join(parts))
+                    data = "".join(new_lines).encode("utf-8")
+                elif mname == "07_projectspriv.copy":
+                    lines = data.decode("utf-8").splitlines(keepends=True)
+                    new_lines = []
+                    for ln in lines:
+                        parts = ln.split("\t")
+                        # member is column index 1 (id, projid, member, privilege)
+                        if len(parts) > 2 and parts[2] == str(real_uid):
+                            parts[2] = str(fake_uid)
+                        new_lines.append("\t".join(parts))
+                    data = "".join(new_lines).encode("utf-8")
+                ti = tarfile.TarInfo(name=member.name)
+                ti.size = len(data)
+                dst_tf.addfile(ti, BytesIO(data))
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        job = _run_technical_import(fastapi, remap_name)
+        assert job.state == "F", job
+
+        with Service() as sce:
+            members = [
+                r[0]
+                for r in sce.session.execute(
+                    text("SELECT member FROM projectspriv WHERE projid = :pid"),
+                    {"pid": prj_id},
+                ).fetchall()
+            ]
+            assert real_uid in members
+            assert fake_uid not in members
+    finally:
+        remap_path.unlink(missing_ok=True)
+
+
+def test_technical_import_warns_when_vault_fails_after_db_commit(fastapi):
+    prj_id = do_test_import(fastapi, "Vault fail after commit")
+    zst_bytes = _export_technical_archive(fastapi, prj_id)
+
+    user_root = UserFilesDirectory(ADMIN_USER_ID)._root_path
+    user_root.mkdir(parents=True, exist_ok=True)
+    bad_vault_name = f"test_tek_{prj_id}_bad_vault.tar.zst"
+    bad_vault_path = user_root / bad_vault_name
+
+    tar_bytes = zstd.decompress(zst_bytes)
+    with tarfile.open(fileobj=BytesIO(tar_bytes), mode="r:") as src_tf:
+        with tarfile.open(name=bad_vault_path, mode="w:zst") as dst_tf:
+            vault_replaced = False
+            for member in src_tf:
+                if not member.isfile():
+                    continue
+                f = src_tf.extractfile(member)
+                assert f is not None
+                data = f.read()
+                mname = member.name.lstrip("./")
+                if mname.startswith("vault/") and not vault_replaced:
+                    # Invalid vault path triggers UnprocessableEntityException after DB commit
+                    ti = tarfile.TarInfo(name="vault/bad_folder/not_a_number.jpg")
+                    ti.size = len(data)
+                    dst_tf.addfile(ti, BytesIO(data))
+                    vault_replaced = True
+                    break
+                ti = tarfile.TarInfo(name=member.name)
+                ti.size = len(data)
+                dst_tf.addfile(ti, BytesIO(data))
+
+    try:
+        del_rsp = fastapi.delete(f"/projects/{prj_id}", headers=ADMIN_AUTH)
+        assert del_rsp.status_code == status.HTTP_200_OK
+
+        job = _run_technical_import(fastapi, bad_vault_name)
+        _assert_import_failed(fastapi, job, "WARNING: Database import was already committed")
+    finally:
+        bad_vault_path.unlink(missing_ok=True)

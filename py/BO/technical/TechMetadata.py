@@ -120,6 +120,7 @@ def build_schema_metadata(
     cur: Any,
     project_id: int,
     table_columns: List[Tuple[str, List[str]]],
+    app_website: str,
 ) -> Dict[str, Any]:
     """
     Build PostgreSQL schema metadata for all exported tables in dependency order.
@@ -128,6 +129,7 @@ def build_schema_metadata(
         "project_id": project_id,
         "exported_at": DateTime.now_time().isoformat(),
         "format": ARCHIVE_FORMAT,
+        "app_website": app_website,
         "postgres_version": _fetch_postgres_version(cur),
         "alembic_version": fetch_alembic_version(cur),
         "tables": [

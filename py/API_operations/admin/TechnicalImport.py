@@ -4,11 +4,13 @@
 #
 # Technical PG dump-like import of a single project.
 #
-import os
+import compression.zstd as zstd
+import json
 import tarfile
 from pathlib import Path
 from typing import Optional
 
+import psycopg
 from fastapi import HTTPException
 from starlette import status
 
@@ -66,18 +68,15 @@ class TechnicalImportService(JobServiceBase):
                 detail=DETAIL_EXTRACTION_IN_PROGRESS,
             )
 
-        root = user_dir._root_path.resolve()
-        rel = self.archive_name.lstrip(os.path.sep)
-        if not rel:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Empty archive name",
+        try:
+            candidate = user_dir.resolve_path(self.archive_name)
+        except UnprocessableEntityException as e:
+            detail = (
+                "Empty archive name" if "Empty" in e.message else "Invalid archive path"
             )
-        candidate = (root / rel).resolve()
-        if candidate == root or root not in candidate.parents:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Invalid archive path",
+                detail=detail,
             )
         if not candidate.exists():
             raise HTTPException(
@@ -130,7 +129,17 @@ class TechnicalImportService(JobServiceBase):
                 progress_cb=self.update_progress,
                 target_project_id=self.target_project_id,
             )
-        except (UnprocessableEntityException, tarfile.TarError, OSError) as e:
+        except (
+            UnprocessableEntityException,
+            tarfile.TarError,
+            OSError,
+            zstd.ZstdError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            ValueError,
+            IndexError,
+            psycopg.Error,
+        ) as e:
             self.session.rollback()
             err_msg = (
                 e.message if isinstance(e, UnprocessableEntityException) else str(e)
