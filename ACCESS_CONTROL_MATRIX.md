@@ -29,14 +29,14 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | enforce | EXPORT | 4 |
 | enforce | EXPORT_FULL | 2 |
 | enforce | EXPORT\|EXPORT_FULL | 2 |
-| enforce | READ | 27 |
+| enforce | READ | 28 |
 | enforce | READ\|ADMINISTRATE | 1 |
 | none | - | 18 |
 | none (Subject may be anonymous) | - | 9 |
 | require_user | - | 33 |
 | require_user + enforce (clone) | ADMINISTRATE (clone source only) | 1 |
 
-**152 entry points** — 3 with a policy change or a TODO.
+**153 entry points** — 3 with a policy change or a TODO.
 
 ## Policy changes and TODOs
 
@@ -146,7 +146,7 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `GeneralExport` | `JOB GeneralProjectExport` | projects | Annotate / Manage | Annotate / Manage | any active user | per access level | enforce | label (export ladder -> EXPORT / EXPORT_FULL) | EXPORT_FULL if with_images |
 | `export_object_set_general` | `POST /object_set/export/general` | projects | Annotate / Manage | Annotate / Manage | any active user | per access level | enforce | label (export ladder -> EXPORT / EXPORT_FULL) | EXPORT_FULL if with_images |
 
-### enforce READ  (27)
+### enforce READ  (28)
 
 | operation_id | path | resource | PRIVATE | PUBLIC | OPEN | requirement | mode | change | notes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -173,6 +173,7 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `project_stats` | `GET /projects/{project_id}/stats` | project | View | any active user | any active user | per access level | enforce | same |  |
 | `sample_query` | `GET /sample/{sample_id}` | project (of the entity) | View | any active user | anyone | per access level | enforce | same |  |
 | `sample_set_get_stats` | `GET /sample_set/taxo_stats` | projects | View | any active user | anyone | per access level | enforce | same |  |
+| `samples_map_points` | `POST /samples/map_points` | projects | View | any active user | anyone | per access level | enforce | same |  |
 | `samples_search` | `GET /samples/search` | projects | View | any active user | anyone | per access level | enforce | same |  |
 | `samples_search_post` | `POST /samples/search` | projects | View | any active user | anyone | per access level | enforce | same |  |
 | `reclassif_project_stats` | `GET /taxa/reclassification_history/{project_id}` | project | View | any active user | anyone | per access level | enforce | same |  |

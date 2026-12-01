@@ -135,6 +135,7 @@ rest	simple_import	POST	/simple_import/{project_id}	get_current_user	PROJECT_ANN
 rest	update_project	PUT	/projects/{project_id}	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	app admin passes / sees all
 rest	sample_query	GET	/sample/{sample_id}	get_optional_current_user	PROJECT_VIEW	enforce	READ	project (of the entity)	per access level	View	any active user	anyone	enforce	same	
 rest	sample_set_get_stats	GET	/sample_set/taxo_stats	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
+rest	samples_map_points	POST	/samples/map_points	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
 rest	samples_search	GET	/samples/search	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
 rest	samples_search_post	POST	/samples/search	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
 rest	update_samples	POST	/sample_set/update	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	projects (of the parents)	per access level	Manage	Manage	Manage	enforce	same	
