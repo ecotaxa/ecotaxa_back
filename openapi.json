@@ -6687,6 +6687,124 @@
         }
       }
     },
+    "/admin/technical_export":{
+      "post":{
+        "tags":[
+          "admin"
+        ],
+        "summary":"Technical Export",
+        "description":"Start a technical PG dump-like export job for the given project, including its vault images.\n\n🔒 Current user needs *Manage* right on the requested project (or Admin).",
+        "operationId":"technical_export",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"project_id",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"integer",
+              "description":"Internal, numeric id of the project.",
+              "title":"Project Id",
+              "example":1
+            },
+            "description":"Internal, numeric id of the project."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"integer",
+                  "title":"Response Technical Export"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/technical_import":{
+      "post":{
+        "tags":[
+          "admin"
+        ],
+        "summary":"Technical Import",
+        "description":"Start a technical PG dump-like import job for a project archive (.tar.zst)\nfrom the current user's directory.\n\n🔒 Admin only (requires ENABLE_TECH_IMPORT to be enabled).",
+        "operationId":"technical_import",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"archive_name",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"string",
+              "description":"Name (or relative path) of the .tar.zst archive in the current user's directory.",
+              "title":"Archive Name",
+              "example":"export__TEK_1_20261127_0742.tar.zst"
+            },
+            "description":"Name (or relative path) of the .tar.zst archive in the current user's directory."
+          },
+          {
+            "name":"target_project_id",
+            "in":"query",
+            "required":false,
+            "schema":{
+              "description":"Optional target project ID to move all imported data to instead of the original project ID.",
+              "title":"Target Project Id",
+              "example":42,
+              "type":"integer",
+              "minimum":1,
+              "nullable":true
+            },
+            "description":"Optional target project ID to move all imported data to instead of the original project ID."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"integer",
+                  "title":"Response Technical Import"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/jobs/":{
       "get":{
         "tags":[
@@ -7014,7 +7132,8 @@
                 "schema":{}
               },
               "application/zip":{},
-              "text/tab-separated-values":{}
+              "text/tab-separated-values":{},
+              "application/zstd":{}
             }
           },
           "422":{
