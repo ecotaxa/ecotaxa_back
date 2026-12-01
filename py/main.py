@@ -171,6 +171,7 @@ from API_operations.imports.Import import FileImport
 from API_operations.imports.SimpleImport import SimpleImport
 from BG_operations.BackgroundWorker import BackgroundWorker
 from BG_operations.ResourceCleaner import ResourceCleaner
+from BO.AccessControl import AccessDenied, ResourceNotFound
 from BO.Classification import HistoricalClassification, ClassifIDT
 from BO.Collection import (
     CollectionBO,
@@ -4910,6 +4911,19 @@ def register_exception(app: FastAPI):
         content = {"status_code": 10422, "message": exc_str, "data": None}
         return JSONResponse(
             content=content, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+
+    # BO.AccessControl refusals, once it decides (nothing raises them in shadow mode)
+    @app.exception_handler(AccessDenied)
+    async def access_denied_handler(request: Request, exc: AccessDenied):
+        return JSONResponse(
+            content={"detail": exc.detail}, status_code=status.HTTP_403_FORBIDDEN
+        )
+
+    @app.exception_handler(ResourceNotFound)
+    async def resource_not_found_handler(request: Request, exc: ResourceNotFound):
+        return JSONResponse(
+            content={"detail": exc.detail}, status_code=status.HTTP_404_NOT_FOUND
         )
 
     @app.exception_handler(ServiceUnavailableException)

@@ -89,6 +89,10 @@ MEASURED = {
         "G10",
         "anon nt · user:none ✗✗✓ · user:View ✗✗✓ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗✗✓ · admin ✓",
     ),
+    # email-token rules: the probed subjects only, the token callers are not probed yet
+    "LOGGED_IN_OR_REGISTRANT": ("G31", "anon ✗ · user ✓ · uadm ✓ · admin ✓"),
+    "USERS_ADMIN_OR_REGISTRANT": ("G17", "anon ✗ · user ✗ · uadm ✓ · admin ✓"),
+    "PASSWORD_RESET": ("-", "anon ✓ · user ✓ · uadm ✓ · admin ✓"),
     "PROJECT_EXPORT_FULL": (
         "G12",
         "anon nt · user:none ✗✗✓ · user:View ✗✗✓ · user:Annotate ✗✗✓ · user:Manage ✓ · uadm:none ✗✗✓ · admin ✓",
@@ -199,3 +203,95 @@ def test_export_policy(action, privilege, decisions):
         is_anonymous=True, is_active=False, is_app_admin=False, is_users_admin=False
     )
     assert not any(decide_project(anonymous, lvl.value, action) for lvl in levels)
+
+
+# --------------------------------------------------------------------------- #
+# Truth table of the decision core: every subject x privilege x access level x action
+# --------------------------------------------------------------------------- #
+from BO.AccessControl import (  # noqa: E402
+    ACT_ADMINISTRATE,
+    ACT_ADMINISTRATE_APP,
+    ACT_ADMINISTRATE_USERS,
+    ACT_ANNOTATE,
+    ACT_CREATE_PROJECT,
+    ACT_CREATE_TAXON,
+    ACT_READ,
+    decide_global,
+)
+
+# subject -> facts; "user:<privilege>" holds that privilege on the project
+_SUBJECT_FACTS = {
+    "anon": dict(is_anonymous=True, is_active=False, is_app_admin=False, is_users_admin=False),
+    "inactive": dict(is_anonymous=False, is_active=False, is_app_admin=False, is_users_admin=False),
+    "user:none": dict(is_anonymous=False, is_active=True, is_app_admin=False, is_users_admin=False),
+    "user:View": dict(is_anonymous=False, is_active=True, is_app_admin=False, is_users_admin=False),
+    "user:Annotate": dict(is_anonymous=False, is_active=True, is_app_admin=False, is_users_admin=False),
+    "user:Manage": dict(is_anonymous=False, is_active=True, is_app_admin=False, is_users_admin=False),
+    "uadm:none": dict(is_anonymous=False, is_active=True, is_app_admin=False, is_users_admin=True),
+    "admin": dict(is_anonymous=False, is_active=True, is_app_admin=True, is_users_admin=False),
+}
+
+# action -> subject -> allowed on PRIVATE PUBLIC OPEN (1 allowed, 0 refused)
+PROJECT_TRUTH = {
+    ACT_READ: {
+        "anon": "001", "inactive": "001", "user:none": "011", "user:View": "111",
+        "user:Annotate": "111", "user:Manage": "111", "uadm:none": "011", "admin": "111",
+    },
+    ACT_ANNOTATE: {
+        "anon": "000", "inactive": "000", "user:none": "000", "user:View": "000",
+        "user:Annotate": "111", "user:Manage": "111", "uadm:none": "000", "admin": "111",
+    },
+    ACT_ADMINISTRATE: {
+        "anon": "000", "inactive": "000", "user:none": "000", "user:View": "000",
+        "user:Annotate": "000", "user:Manage": "111", "uadm:none": "000", "admin": "111",
+    },
+    ACT_EXPORT: {
+        "anon": "000", "inactive": "000", "user:none": "001", "user:View": "001",
+        "user:Annotate": "111", "user:Manage": "111", "uadm:none": "001", "admin": "111",
+    },
+    ACT_EXPORT_FULL: {
+        "anon": "000", "inactive": "000", "user:none": "001", "user:View": "001",
+        "user:Annotate": "001", "user:Manage": "111", "uadm:none": "001", "admin": "111",
+    },
+}  # fmt: skip
+
+
+def _subject_facts(subject: str, global_actions=()) -> SubjectFacts:
+    _, _, privilege = subject.partition(":")
+    return SubjectFacts(
+        project_privileges=frozenset([privilege] if privilege not in ("", "none") else []),
+        global_actions=frozenset(int(a) for a in global_actions),
+        **_SUBJECT_FACTS[subject],
+    )
+
+
+@pytest.mark.parametrize("action", sorted(PROJECT_TRUTH))
+def test_project_truth_table(action):
+    assert set(PROJECT_TRUTH[action]) == set(_SUBJECT_FACTS)
+    levels = [AccessLevelEnum.PRIVATE, AccessLevelEnum.PUBLIC, AccessLevelEnum.OPEN]
+    for subject, want in PROJECT_TRUTH[action].items():
+        got = "".join(
+            "1" if decide_project(_subject_facts(subject), lvl.value, action) else "0"
+            for lvl in levels
+        )
+        assert got == want, (action, subject)
+
+
+def test_project_truth_table_covers_the_catalog():
+    # every action used by a project rule is in the truth table
+    used = {r.action for r in RULES.values() if r.resource == Res.PROJECT}
+    assert used <= set(PROJECT_TRUTH)
+
+
+# global actions: allowed when held (RightsBO.get_allowed_actions), never for anonymous
+# or inactive callers, always for application administrators
+@pytest.mark.parametrize(
+    "action",
+    [ACT_CREATE_PROJECT, ACT_CREATE_TAXON, ACT_ADMINISTRATE_APP, ACT_ADMINISTRATE_USERS],
+)
+def test_global_truth_table(action):
+    assert decide_global(_subject_facts("user:none", [action]), action)
+    assert not decide_global(_subject_facts("user:none", []), action)
+    assert decide_global(_subject_facts("admin", []), action)
+    assert not decide_global(_subject_facts("anon", [action]), action)
+    assert not decide_global(_subject_facts("inactive", [action]), action)

@@ -23,10 +23,9 @@ This module is the proposed replacement:
   policy is unit-testable as a truth table, with only entity loading touching the
   session.
 
-It is self-contained: importing it does **not** require any change to
-``BO.Rights`` yet. Action codes below mirror ``BO.Rights.Action`` integer values;
-``EXPORT`` (13) and ``EXPORT_FULL`` (14) are introduced here; folding them into that enum, plus
-routing ``RightsBO`` through this module, are later steps.
+It is not used to decide anything yet: ``BO.AccessShadow`` asks it alongside the
+``RightsBO`` checks and logs the disagreements (shadow mode). The action codes are
+the ``BO.Rights.Action`` members.
 
 Canonical access-level semantics (from DB migration ``78b24e7ba52b``):
 
@@ -48,6 +47,7 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tup
 
 from BO.DataLicense import AccessLevelEnum
 from BO.ProjectPrivilege import ProjectPrivilegeBO
+from BO.Rights import Action, RightsBO
 from DB.Project import Project, ProjectIDT
 from DB.User import Role, User, UserStatus
 from DB.helpers.ORM import Session
@@ -60,22 +60,22 @@ NOT_FOUND = "Not found"
 
 
 # --------------------------------------------------------------------------- #
-# Action codes -- mirror BO.Rights.Action integer values
+# Action codes -- the BO.Rights.Action members, under short names
 # --------------------------------------------------------------------------- #
-# A caller may pass either a BO.Rights.Action member or one of these ints.
-ACT_CREATE_PROJECT = 1
-ACT_ADMINISTRATE_APP = 2
-ACT_ADMINISTRATE_USERS = 3
-ACT_CREATE_TAXON = 4
-ACT_READ = 10
-ACT_ANNOTATE = 11
-ACT_ADMINISTRATE = 12
+# A caller may pass either a BO.Rights.Action member or its int value.
+ACT_CREATE_PROJECT = Action.CREATE_PROJECT
+ACT_ADMINISTRATE_APP = Action.ADMINISTRATE_APP
+ACT_ADMINISTRATE_USERS = Action.ADMINISTRATE_USERS
+ACT_CREATE_TAXON = Action.CREATE_TAXON
+ACT_READ = Action.READ
+ACT_ANNOTATE = Action.ANNOTATE
+ACT_ADMINISTRATE = Action.ADMINISTRATE
 # Export data _out_ of EcoTaxa. Distinct from READ: an OPEN project (open-data
 # licence) is exportable by any active user; PRIVATE and PUBLIC ones only by
 # members with Annotate (EXPORT) or Manage (EXPORT_FULL, i.e. with images /
 # backup). These are today's rules, as measured by the API probe.
-ACT_EXPORT = 13
-ACT_EXPORT_FULL = 14
+ACT_EXPORT = Action.EXPORT
+ACT_EXPORT_FULL = Action.EXPORT_FULL
 
 ActionT = Union[int, "IntEnum"]
 
@@ -352,6 +352,14 @@ class AccessControl:
         """Like :meth:`enforce` but never raises -- for result filtering / ``can_do``."""
         return self._decide(subject, action, resource)
 
+    def require_user(self, subject: Subject) -> Decision:
+        """Any active user. For routes accepting no token whose check still refuses
+        anonymous callers (the ``*_OPT`` rules). Raises :class:`AccessDenied`."""
+        usr = subject.user(self.session)
+        if usr is None:
+            raise AccessDenied()
+        return Decision(True, user=usr)
+
     def mark_recent(self, user: User, prj_id: ProjectIDT) -> None:
         """Push ``prj_id`` onto the user's MRU project list; commit if it changed."""
         from BO.Preferences import Preferences  # local: avoid import cycle
@@ -417,8 +425,6 @@ class AccessControl:
 
     # -- global scope --------------------------------------------------
     def _decide_global(self, subject: Subject, action: ActionT) -> Decision:
-        from BO.Rights import RightsBO  # local: import cycle once this is wired in
-
         usr = subject.user(self.session)
         if usr is None:
             return Decision(False, reason=NOT_AUTHORIZED)

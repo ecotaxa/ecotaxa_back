@@ -24,6 +24,10 @@ class Action(IntEnum):
     READ = 10
     ANNOTATE = 11  # Write of only certain fields
     ADMINISTRATE = 12  # Read/write/delete
+    # Export data _out_ of EcoTaxa, decided by BO.AccessControl: without images,
+    # then with images / backup
+    EXPORT = 13
+    EXPORT_FULL = 14
 
 
 ACTION_TO_PRIV = {Action.ADMINISTRATE: ProjectPrivilegeBO.MANAGE}

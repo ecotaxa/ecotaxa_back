@@ -183,6 +183,16 @@ class Service(BaseService, ContextManager):
             False
         ), "%s: Please use Service-derived classes in a with() context" % str(self)
 
+    @property
+    def acl(self):
+        """
+        The access-control routine (BO.AccessControl) on this service's read-only session.
+        Not used to decide anything yet, see BO.AccessShadow.
+        """
+        from BO.AccessControl import AccessControl  # local: BO imports services' helpers
+
+        return AccessControl(self.ro_session)
+
     def __enter__(self):
         self._in_with += 1
         return self
