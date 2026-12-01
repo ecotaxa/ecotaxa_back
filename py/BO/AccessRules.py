@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from BO.AccessControl import (
     ACT_ADMINISTRATE,
@@ -165,6 +165,19 @@ RULES: Dict[str, Rule] = {r.name: r for r in _CATALOG}
 def rule(name: str) -> Rule:
     """The rule named ``name``. ``KeyError`` if there is none."""
     return RULES[name]
+
+
+ACCESS_EXTRA_KEY = "x-access-rule"
+
+
+def access(rule_names: Union[str, Dict[str, str]]) -> Dict[str, Any]:
+    """The ``openapi_extra`` of a route declaring its rule: one rule name, or a rule name
+    per variant (e.g. ``{"with images": "PROJECT_EXPORT_FULL", ...}``). An unknown name
+    fails at import, so a typo can't reach production."""
+    names = [rule_names] if isinstance(rule_names, str) else list(rule_names.values())
+    for a_name in names:
+        rule(a_name)
+    return {ACCESS_EXTRA_KEY: rule_names}
 
 
 # --------------------------------------------------------------------------- #

@@ -295,3 +295,25 @@ def test_global_truth_table(action):
     assert decide_global(_subject_facts("admin", []), action)
     assert not decide_global(_subject_facts("anon", [action]), action)
     assert not decide_global(_subject_facts("inactive", [action]), action)
+
+
+# --------------------------------------------------------------------------- #
+# Every route declares its rule (openapi_extra=access(...) in main.py / OpenID.py)
+# --------------------------------------------------------------------------- #
+def test_every_route_declares_a_known_rule():
+    import main
+    from BO.AccessRules import ACCESS_EXTRA_KEY
+
+    schema = main.app.openapi()
+    without, unknown = [], []
+    for path, operations in schema["paths"].items():
+        for method, operation in operations.items():
+            where = "%s %s (%s)" % (method.upper(), path, operation.get("operationId"))
+            declared = operation.get(ACCESS_EXTRA_KEY)
+            if declared is None:
+                without.append(where)
+                continue
+            names = [declared] if isinstance(declared, str) else list(declared.values())
+            unknown += [where + ": " + n for n in names if n not in RULES]
+    assert without == [], "routes without access rule"
+    assert unknown == [], "routes with an unknown rule"

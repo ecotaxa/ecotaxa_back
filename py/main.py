@@ -172,6 +172,7 @@ from API_operations.imports.SimpleImport import SimpleImport
 from BG_operations.BackgroundWorker import BackgroundWorker
 from BG_operations.ResourceCleaner import ResourceCleaner
 from BO.AccessControl import AccessDenied, ResourceNotFound
+from BO.AccessRules import access
 from BO.Classification import HistoricalClassification, ClassifIDT
 from BO.Collection import (
     CollectionBO,
@@ -318,6 +319,7 @@ app_router = APIRouter()
 @app_router.post(
     "/login",
     operation_id="login",
+    openapi_extra=access("PUBLIC"),
     tags=["authentification"],
     deprecated=True,
     responses={
@@ -349,6 +351,7 @@ def login(params: LoginReq = Body(...)) -> str:
 @app_router.post(
     "/token",
     operation_id="token",
+    openapi_extra=access("PUBLIC"),
     tags=["authentification"],
     response_model=TokenRsp,
 )
@@ -373,6 +376,7 @@ def token(request: Request, form: OAuth2PasswordRequestForm = Depends()) -> Toke
 @app_router.post(
     "/token/refresh",
     operation_id="refresh_token",
+    openapi_extra=access("PUBLIC"),
     tags=["authentification"],
     response_model=TokenRsp,
 )
@@ -390,6 +394,7 @@ def refresh_token(request: Request, params: RefreshReq = Body(...)) -> TokenRsp:
 @app_router.post(
     "/token/revoke",
     operation_id="revoke_token",
+    openapi_extra=access("PUBLIC"),
     tags=["authentification"],
 )
 def revoke_token(params: RefreshReq = Body(...)) -> None:
@@ -405,6 +410,7 @@ def revoke_token(params: RefreshReq = Body(...)) -> None:
 @app_router.get(
     "/users",
     operation_id="get_users",
+    openapi_extra=access("USERS_ADMIN_FILTER"),
     tags=["users"],
     response_model=List[UserModelWithRights],
 )
@@ -438,6 +444,7 @@ def get_users(
 @app_router.get(
     "/users/me",
     operation_id="show_current_user",
+    openapi_extra=access("LOGGED_IN"),
     tags=["users"],
     response_model=UserModelWithRights,
 )
@@ -454,6 +461,7 @@ def show_current_user(
 @app_router.put(
     "/users/{user_id}",
     operation_id="update_user",
+    openapi_extra=access("USERS_ADMIN"),
     tags=["users"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -483,6 +491,7 @@ def update_user(
 @app_router.post(
     "/users/create",
     operation_id="create_user",
+    openapi_extra=access("USERS_ADMIN_OR_REGISTRANT"),
     tags=["users"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -522,6 +531,7 @@ def create_user(
 @app_router.get(
     "/users/my_preferences/{project_id}",
     operation_id="get_current_user_prefs",
+    openapi_extra=access("LOGGED_IN"),
     tags=["users"],
     responses={
         200: {
@@ -559,6 +569,7 @@ def get_current_user_prefs(
 @app_router.put(
     "/users/my_preferences/{project_id}",
     operation_id="set_current_user_prefs",
+    openapi_extra=access("LOGGED_IN"),
     tags=["users"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -598,6 +609,7 @@ def set_current_user_prefs(
 @app_router.get(
     "/users/search",
     operation_id="search_user",
+    openapi_extra=access("LOGGED_IN"),
     tags=["users"],
     response_model=List[MinUserModel],
 )
@@ -621,6 +633,7 @@ def search_user(
 @app_router.get(
     "/users/admins",
     operation_id="get_users_admins",
+    openapi_extra=access("PUBLIC"),
     tags=["users"],
     response_model=List[MinUserModel],
 )
@@ -637,6 +650,7 @@ def get_users_admins() -> List[User]:
 @app_router.get(
     "/users/user_admins",
     operation_id="get_admin_users",
+    openapi_extra=access("LOGGED_IN"),
     tags=["users"],
     response_model=List[MinUserModel],
 )
@@ -653,6 +667,7 @@ def get_admin_users(current_user: int = Depends(get_current_user)) -> List[User]
 @app_router.get(
     "/users/{user_id}",
     operation_id="get_user",
+    openapi_extra=access("LOGGED_IN"),
     tags=["users"],
     response_model=MinUserModel,
 )
@@ -676,6 +691,7 @@ def get_user(
 @app_router.post(
     "/users/activate/{user_id}/{status}",
     operation_id="activate_user",
+    openapi_extra=access("USERS_ADMIN_OPT"),
     tags=["users"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -744,6 +760,7 @@ def resend_verification_mail(
 @app_router.post(
     "/users/reset_user_password",
     operation_id="reset_user_password",
+    openapi_extra=access("PASSWORD_RESET"),
     tags=["users"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -785,6 +802,7 @@ def reset_user_password(
 @app_router.get(
     "/organizations/search",
     operation_id="search_organizations",
+    openapi_extra=access("PUBLIC"),
     tags=["organizations"],
     responses={
         200: {
@@ -820,6 +838,7 @@ def search_organizations(
 @app_router.get(
     "/organizations/edmo_search",
     operation_id="search_edmo_organizations",
+    openapi_extra=access("LOGGED_IN_OR_REGISTRANT"),
     tags=["organizations"],
     response_model=List[EDMOOrganizationModel],
 )
@@ -886,6 +905,7 @@ def search_ror_organizations(
 @app_router.get(
     "/organizations",
     operation_id="get_organizations",
+    openapi_extra=access("USERS_ADMIN_OPT"),
     tags=["organizations"],
     responses={
         200: {
@@ -925,6 +945,7 @@ def get_organizations(
 @app_router.post(
     "/organizations/create",
     operation_id="create_organization",
+    openapi_extra=access("LOGGED_IN_OR_REGISTRANT"),
     tags=["organizations"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -962,6 +983,7 @@ def create_organization(
 @app_router.put(
     "/organizations/{organization_id}",
     operation_id="update_organization",
+    openapi_extra=access("USERS_ADMIN"),
     tags=["organizations"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -989,6 +1011,7 @@ def update_organization(
 @app_router.get(
     "/guests",
     operation_id="get_guests",
+    openapi_extra=access("USERS_ADMIN"),
     tags=["guests"],
     response_model=List[GuestModel],
 )
@@ -1022,6 +1045,7 @@ def get_guests(
 @app_router.post(
     "/guests/create",
     operation_id="create_guest",
+    openapi_extra=access("USERS_ADMIN_OPT"),
     tags=["guests"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -1048,6 +1072,7 @@ def create_guest(
 @app_router.put(
     "/guests/{guest_id}",
     operation_id="update_guest",
+    openapi_extra=access("USERS_ADMIN"),
     tags=["guests"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -1072,6 +1097,7 @@ def update_guest(
 @app_router.get(
     "/guests/search",
     operation_id="search_guest",
+    openapi_extra=access("USERS_ADMIN"),
     tags=["guests"],
     response_model=List[GuestModel],
 )
@@ -1106,6 +1132,7 @@ def search_guest(
 @app_router.get(
     "/guests/{guest_id}",
     operation_id="get_guest",
+    openapi_extra=access("USERS_ADMIN"),
     tags=["guests"],
     response_model=GuestModel,
 )
@@ -1138,6 +1165,7 @@ def get_guest(
 @app_router.post(
     "/collections/create",
     operation_id="create_collection",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["collections"],
     responses={200: {"content": {"application/json": {"example": 1}}}},
     response_model=int,
@@ -1162,6 +1190,7 @@ def create_collection(
 @app_router.get(
     "/collections",
     operation_id="list_collections",
+    openapi_extra=access("PROJECT_MANAGE_FILTER"),
     tags=["collections"],
     response_model=List[CollectionModel],
 )
@@ -1194,6 +1223,7 @@ def list_collections(
 @app_router.get(
     "/collections/search",
     operation_id="search_collections",
+    openapi_extra=access("PROJECT_MANAGE_FILTER"),
     tags=["collections"],
     response_model=List[CollectionModel],
 )
@@ -1226,6 +1256,7 @@ def search_collections(
 @app_router.get(
     "/collections/by_title",
     operation_id="collection_by_title",
+    openapi_extra=access("PUBLIC"),
     tags=["collections"],
     response_model=CollectionModel,
 )
@@ -1253,6 +1284,7 @@ def collection_by_title(
 @app_router.get(
     "/collections/by_short_title",
     operation_id="collection_by_short_title",
+    openapi_extra=access("PUBLIC"),
     tags=["collections"],
     response_model=CollectionModel,
 )
@@ -1280,6 +1312,7 @@ def collection_by_short_title(
 @app_router.get(
     "/collections/aggregated_projects_properties",
     operation_id="collection_aggregated_projects_properties",
+    openapi_extra=access("LOGGED_IN"),
     tags=["collections"],
     responses={200: {"content": {"application/json": {"example": {}}}}},
     response_model=CollectionAggregatedRsp,
@@ -1311,6 +1344,7 @@ def collection_aggregated_projects_properties(
 @app_router.get(
     "/collections/{collection_id}",
     operation_id="get_collection",
+    openapi_extra=access("PROJECT_MANAGE_HIDE"),
     tags=["collections"],
     response_model=CollectionModel,
 )
@@ -1340,6 +1374,7 @@ def get_collection(
 @app_router.put(
     "/collections/{collection_id}",
     operation_id="update_collection",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["collections"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -1369,6 +1404,7 @@ def update_collection(
 @app_router.patch(
     "/collections/{collection_id}",
     operation_id="patch_collection",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["collections"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -1398,6 +1434,7 @@ def patch_collection(
 @app_router.post(
     "/collections/export/darwin_core",
     operation_id="darwin_core_format_export",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["collections"],
     response_model=ExportRsp,
 )
@@ -1431,6 +1468,7 @@ def darwin_core_format_export(
 @app_router.delete(
     "/collections/{collection_id}",
     operation_id="erase_collection",
+    openapi_extra=access("PROJECT_MANAGE_HIDE"),
     tags=["collections"],
     responses={200: {"content": {"application/json": {"example": 0}}}},
     response_model=int,
@@ -1474,6 +1512,7 @@ project_model_columns = plain_columns(ProjectModel)
 @app_router.get(
     "/projects",
     operation_id="list_projects",
+    openapi_extra=access("PUBLIC"),
     tags=["projects"],
     response_model=List[ProjectModel],
     response_class=MyORJSONResponse,
@@ -1549,6 +1588,7 @@ def list_projects(
 @app_router.get(
     "/projects/search",
     operation_id="search_projects",
+    openapi_extra=access("PUBLIC"),
     tags=["projects"],
     response_model=List[ProjectModel],
     response_class=MyORJSONResponse,
@@ -1646,6 +1686,9 @@ def search_projects(
 @app_router.post(
     "/projects/create",
     operation_id="create_project",
+    openapi_extra=access(
+        {"clone (on the source project)": "PROJECT_MANAGE", "create": "LOGGED_IN"}
+    ),
     tags=["projects"],
     responses={200: {"content": {"application/json": {"example": 44}}}},
     response_model=int,
@@ -1673,6 +1716,7 @@ def create_project(
 @app_router.post(
     "/projects/{project_id}/subset",
     operation_id="project_subset",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["projects"],
     response_model=SubsetRsp,
 )
@@ -1699,6 +1743,9 @@ def project_subset(
 @app_router.get(
     "/projects/{project_id}",
     operation_id="project_query",
+    openapi_extra=access(
+        {"default": "PROJECT_READ", "when managing / updating": "PROJECT_MANAGE_OPT"}
+    ),
     tags=["projects"],
     response_model=ProjectModel,
 )
@@ -1727,6 +1774,7 @@ def project_query(
 @app_router.get(
     "/projects/{project_id}/collections",
     operation_id="project_collections",
+    openapi_extra=access("PROJECT_READ"),
     tags=["projects"],
     response_model=List[MinimalCollectionBO],
 )
@@ -1748,6 +1796,7 @@ def project_collections(
 @app_router.get(
     "/project_set/taxo_stats",
     operation_id="project_set_get_stats",
+    openapi_extra=access("PROJECT_READ"),
     tags=["projects"],
     response_model=List[ProjectTaxoStatsModel],
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
@@ -1828,6 +1877,7 @@ def _project_set_get_stats(
 @app_router.get(
     "/project_set/user_stats",
     operation_id="project_set_get_user_stats",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["projects"],
     responses={
         200: {
@@ -1877,6 +1927,7 @@ def project_set_get_user_stats(
 @app_router.get(
     "/project_set/column_stats",
     operation_id="project_set_get_column_stats",
+    openapi_extra=access("PROJECT_READ_LOGGED"),
     tags=["projects"],
     responses={
         200: {
@@ -1946,6 +1997,7 @@ def project_set_get_column_stats(
 @app_router.post(
     "/projects/{project_id}/dump",
     operation_id="project_dump",
+    openapi_extra=access("LOGGED_IN"),
     tags=["projects"],
     include_in_schema=False,
 )  # pragma:nocover
@@ -1970,6 +2022,7 @@ def project_dump(
 @app_router.post(
     "/projects/{project_id}/merge",
     operation_id="project_merge",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["projects"],
     response_model=MergeRsp,
 )
@@ -2007,6 +2060,7 @@ def project_merge(
 @app_router.get(
     "/projects/{project_id}/check",
     operation_id="project_check",
+    openapi_extra=access("PROJECT_READ_LOGGED"),
     tags=["projects"],
     responses={
         200: {
@@ -2042,6 +2096,7 @@ def project_check(
 @app_router.get(
     "/projects/{project_id}/stats",
     operation_id="project_stats",
+    openapi_extra=access("PROJECT_READ_LOGGED"),
     tags=["projects"],
     responses={
         200: {
@@ -2090,6 +2145,7 @@ def project_stats(
 @app_router.post(
     "/projects/{project_id}/recompute_geo",
     operation_id="project_recompute_geography",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["projects"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -2114,6 +2170,7 @@ def project_recompute_geography(
 @app_router.post(
     "/projects/{project_id}/recompute_sunpos",
     operation_id="project_recompute_sunpos",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["projects"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -2138,6 +2195,7 @@ def project_recompute_sunpos(
 @app_router.post(
     "/file_import/{project_id}",
     operation_id="import_file",
+    openapi_extra=access("PROJECT_ANNOTATE"),
     tags=["projects"],
     response_model=ImportRsp,
 )
@@ -2160,6 +2218,7 @@ def import_file(
 @app_router.post(
     "/simple_import/{project_id}",
     operation_id="simple_import",
+    openapi_extra=access("PROJECT_ANNOTATE"),
     tags=["projects"],
     response_model=SimpleImportRsp,
 )
@@ -2188,6 +2247,7 @@ def simple_import(
 @app_router.delete(
     "/projects/{project_id}",
     operation_id="erase_project",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["projects"],
     responses={200: {"content": {"application/json": {"example": (100, 0, 10, 10)}}}},
 )
@@ -2221,6 +2281,7 @@ def erase_project(
 @app_router.put(
     "/projects/{project_id}",
     operation_id="update_project",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["projects"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -2250,6 +2311,7 @@ def update_project(
 @app_router.patch(
     "/projects/{project_id}",
     operation_id="patch_project",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["projects"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -2278,6 +2340,7 @@ def patch_project(
 @app_router.put(
     "/projects/{project_id}/prediction_settings",
     operation_id="set_project_predict_settings",
+    openapi_extra=access("PROJECT_ANNOTATE"),
     tags=["projects"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -2312,6 +2375,7 @@ def set_project_predict_settings(
 @app_router.post(
     "/object_set/{project_id}/similarity_search/{object_id}",
     operation_id="get_object_set_similarity_search",
+    openapi_extra=access("PROJECT_ANNOTATE_OPT"),
     tags=["objects"],
     response_model=SimilaritySearchRsp,
 )
@@ -2345,6 +2409,7 @@ def object_similarity_search(
 @app_router.get(
     "/samples/search",
     operation_id="samples_search",
+    openapi_extra=access("PROJECT_READ"),
     tags=["samples"],
     response_model=List[SampleModel],
 )
@@ -2375,6 +2440,7 @@ def samples_search(
 @app_router.post(
     "/samples/search",
     operation_id="samples_search_post",
+    openapi_extra=access("PROJECT_READ"),
     tags=["samples"],
     response_model=List[SampleModel],
 )
@@ -2401,6 +2467,7 @@ def samples_search_post(
 @app_router.post(
     "/samples/map_points",
     operation_id="samples_map_points",
+    openapi_extra=access("PROJECT_READ"),
     tags=["samples"],
     response_model=List[SampleMapPointModel],
 )
@@ -2446,6 +2513,7 @@ def _samples_search(
 @app_router.get(
     "/sample_set/taxo_stats",
     operation_id="sample_set_get_stats",
+    openapi_extra=access("PROJECT_READ"),
     tags=["samples"],
     responses={
         200: {
@@ -2491,6 +2559,7 @@ def sample_set_get_stats(
 @app_router.post(
     "/sample_set/update",
     operation_id="update_samples",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["samples"],
     responses={200: {"content": {"application/json": {"example": 1}}}},
     response_model=int,
@@ -2515,6 +2584,7 @@ def update_samples(
 @app_router.get(
     "/sample/{sample_id}",
     operation_id="sample_query",
+    openapi_extra=access("PROJECT_READ"),
     tags=["samples"],
     response_model=SampleModel,
 )
@@ -2541,6 +2611,7 @@ def sample_query(
 @app_router.get(
     "/acquisitions/search",
     operation_id="acquisitions_search",
+    openapi_extra=access("PROJECT_READ"),
     tags=["acquisitions"],
     response_model=List[AcquisitionModel],
 )
@@ -2562,6 +2633,7 @@ def acquisitions_search(
 @app_router.post(
     "/acquisition_set/update",
     operation_id="update_acquisitions",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["acquisitions"],
     responses={200: {"content": {"application/json": {"example": 2}}}},
     response_model=int,
@@ -2584,6 +2656,7 @@ def update_acquisitions(
 @app_router.get(
     "/acquisition/{acquisition_id}",
     operation_id="acquisition_query",
+    openapi_extra=access("PROJECT_READ"),
     tags=["acquisitions"],
     response_model=AcquisitionModel,
 )
@@ -2612,6 +2685,7 @@ def acquisition_query(
 @app_router.get(
     "/instruments/",
     operation_id="instrument_query",
+    openapi_extra=access("PUBLIC"),
     tags=["instruments"],
     response_model=List[str],
     responses={
@@ -2644,6 +2718,7 @@ def instrument_query(
 @app_router.get(
     "/instruments/cnn_networks",
     operation_id="instrument_cnn_networks",
+    openapi_extra=access("PUBLIC"),
     tags=["instruments"],
     response_model=Dict[str, List[str]],
     responses={
@@ -2681,6 +2756,7 @@ def instrument_cnn_networks(
 @app_router.post(
     "/process_set/update",
     operation_id="update_processes",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["processes"],
     responses={200: {"content": {"application/json": {"example": 1}}}},
     response_model=int,
@@ -2703,6 +2779,7 @@ def update_processes(
 @app_router.get(
     "/process/{process_id}",
     operation_id="process_query",
+    openapi_extra=access("PROJECT_READ"),
     tags=["processes"],
     response_model=ProcessModel,
 )
@@ -2736,6 +2813,7 @@ def process_query(
 @app_router.post(
     "/object_set/{project_id}/query",
     operation_id="get_object_set",
+    openapi_extra=access("PROJECT_READ"),
     tags=["objects"],
     response_model=ObjectSetQueryRsp,
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
@@ -2870,6 +2948,7 @@ When `img.` fields are requested, objects with fewer than `img_order` images are
 @app_router.post(
     "/object_set/{project_id:int}/summary",
     operation_id="get_object_set_summary",
+    openapi_extra=access("PROJECT_READ"),
     tags=["objects"],
     response_model=ObjectSetSummaryRsp,
 )
@@ -2912,6 +2991,7 @@ def get_object_set_summary(
 @app_router.post(
     "/object_set/{project_id}/reset_to_predicted",
     operation_id="reset_object_set_to_predicted",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["objects"],
     response_model=None,
     responses={200: {"content": {"application/json": {"example": None}}}},
@@ -2936,6 +3016,7 @@ def force_object_set_to_predicted(
 @app_router.post(
     "/object_set/{project_id}/revert_to_history",
     operation_id="revert_object_set_to_history",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["objects"],
     response_model=ObjectSetRevertToHistoryRsp,
 )
@@ -2979,6 +3060,7 @@ def revert_object_set_to_history(
 @app_router.post(
     "/object_set/{project_id}/reclassify",
     operation_id="reclassify_object_set",
+    openapi_extra=access("PROJECT_ANNOTATE"),
     tags=["objects"],
     responses={200: {"content": {"application/json": {"example": 298}}}},
     response_model=int,
@@ -3020,6 +3102,7 @@ def reclassify_object_set(
 @app_router.post(
     "/object_set/update",
     operation_id="update_object_set",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["objects"],
     responses={200: {"content": {"application/json": {"example": 2}}}},
     response_model=int,
@@ -3045,6 +3128,7 @@ def update_object_set(
 @app_router.post(
     "/object_set/classify",
     operation_id="classify_object_set",
+    openapi_extra=access("PROJECT_ANNOTATE"),
     tags=["objects"],
     responses={200: {"content": {"application/json": {"example": 3}}}},
     response_model=int,
@@ -3084,6 +3168,7 @@ def classify_object_set(
 @app_router.post(
     "/object_set/classify_auto",
     operation_id="classify_auto_object_set",
+    openapi_extra=access("LOGGED_IN"),
     tags=["objects"],
     responses={200: {"content": {"application/json": {"example": 3}}}},
     response_model=int,
@@ -3108,6 +3193,7 @@ def classify_auto_object_set(
 @app_router.post(
     "/object_set/classify_auto_multiple",
     operation_id="classify_auto_mult_object_set",
+    openapi_extra=access("PROJECT_ANNOTATE"),
     tags=["objects"],
     responses={200: {"content": {"application/json": {"example": 3}}}},
     response_model=int,
@@ -3146,6 +3232,7 @@ def classify_auto_mult_object_set(
 @app_router.post(
     "/object_set/parents",
     operation_id="query_object_set_parents",
+    openapi_extra=access("PROJECT_READ_LOGGED"),
     tags=["objects"],
     response_model=ObjectSetQueryRsp,
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
@@ -3177,6 +3264,7 @@ def query_object_set_parents(
 @app_router.post(
     "/object_set/export",
     operation_id="export_object_set",
+    openapi_extra=access("PROJECT_EXPORT"),
     tags=["objects"],
     response_model=ExportRsp,
 )
@@ -3201,6 +3289,9 @@ def export_object_set(
 @app_router.post(
     "/object_set/export/general",
     operation_id="export_object_set_general",
+    openapi_extra=access(
+        {"with images": "PROJECT_EXPORT_FULL", "without images": "PROJECT_EXPORT"}
+    ),
     tags=["objects"],
     response_model=ExportRsp,
 )
@@ -3223,6 +3314,7 @@ def export_object_set_general(
 @app_router.post(
     "/object_set/export/summary",
     operation_id="export_object_set_summary",
+    openapi_extra=access("PROJECT_EXPORT"),
     tags=["objects"],
     response_model=ExportRsp,
 )
@@ -3245,6 +3337,7 @@ def export_object_set_summary(
 @app_router.post(
     "/object_set/export/backup",
     operation_id="export_object_set_backup",
+    openapi_extra=access("PROJECT_EXPORT_FULL"),
     tags=["objects"],
     response_model=ExportRsp,
 )
@@ -3268,6 +3361,7 @@ def export_object_set_backup(
 @app_router.post(
     "/object_set/predict",
     operation_id="predict_object_set",
+    openapi_extra=access("PROJECT_ANNOTATE"),
     tags=["objects"],
     response_model=PredictionRsp,
 )
@@ -3288,6 +3382,7 @@ def predict_object_set(
 @app_router.post(
     "/object_set/predictions",
     operation_id="object_set_predictions",
+    openapi_extra=access("PROJECT_READ_LOGGED"),
     tags=["objects"],
     response_model=PredictionInfoRsp,
 )
@@ -3312,6 +3407,7 @@ def query_object_set_predictions(
 @app_router.delete(
     "/object_set/",
     operation_id="erase_object_set",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["objects"],
     responses={200: {"content": {"application/json": {"example": (100, 0, 10, 10)}}}},
 )
@@ -3339,6 +3435,7 @@ def erase_object_set(
 @app_router.get(
     "/object/{object_id}",
     operation_id="object_query",
+    openapi_extra=access("PROJECT_READ"),
     tags=["object"],
     response_model=ObjectModel,
 )
@@ -3364,6 +3461,7 @@ def object_query(
 @app_router.get(
     "/object/{object_id}/history",
     operation_id="object_query_history",
+    openapi_extra=access("PROJECT_READ"),
     tags=["object"],
     responses={
         200: {
@@ -3422,6 +3520,7 @@ def object_query_history(
 @app_router.get(
     "/taxa",
     operation_id="query_root_taxa",
+    openapi_extra=access("PUBLIC"),
     tags=["Taxonomy Tree"],
     response_model=List[TaxonModel],
 )
@@ -3437,6 +3536,7 @@ def query_root_taxa() -> List[TaxonBO]:
 @app_router.get(
     "/taxa/status",
     operation_id="taxa_tree_status",
+    openapi_extra=access("LOGGED_IN"),
     tags=["Taxonomy Tree"],
     response_model=TaxonomyTreeStatus,
 )
@@ -3456,6 +3556,7 @@ def taxa_tree_status(
 @app_router.get(
     "/taxa/reclassification_stats",
     operation_id="reclassif_stats",
+    openapi_extra=access("LOGGED_IN"),
     tags=["Taxonomy Tree"],
     responses={
         200: {
@@ -3516,6 +3617,7 @@ def reclassif_stats(
 @app_router.get(
     "/taxa/reclassification_history/{project_id}",
     operation_id="reclassif_project_stats",
+    openapi_extra=access("PROJECT_READ"),
     tags=["Taxonomy Tree"],
     response_model=List[Dict[str, Any]],
 )
@@ -3537,6 +3639,7 @@ def reclassif_project_stats(
 @app_router.get(
     "/taxon/{taxon_id}",
     operation_id="query_taxa",
+    openapi_extra=access("PUBLIC"),
     tags=["Taxonomy Tree"],
     responses={
         200: {
@@ -3587,6 +3690,7 @@ def query_taxa(
 @app_router.get(
     "/taxon/{taxon_id}/usage",
     operation_id="query_taxa_usage",
+    openapi_extra=access("PUBLIC"),
     tags=["Taxonomy Tree"],
     response_model=List[TaxonUsageModel],
 )
@@ -3611,6 +3715,7 @@ def query_taxa_usage(
 @app_router.get(
     "/taxon_set/search",
     operation_id="search_taxa",
+    openapi_extra=access("PUBLIC"),
     tags=["Taxonomy Tree"],
     response_model=List[TaxaSearchRsp],
 )
@@ -3648,6 +3753,7 @@ def search_taxa(
 @app_router.get(
     "/taxon_set/query",
     operation_id="query_taxa_set",
+    openapi_extra=access("PUBLIC"),
     tags=["Taxonomy Tree"],
     response_model=List[TaxonModel],
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
@@ -3673,6 +3779,7 @@ def query_taxa_set(
 @app_router.get(
     "/taxon_set/wormsification",
     operation_id="wormsification_taxa_set",
+    openapi_extra=access("PUBLIC"),
     tags=["Taxonomy Tree"],
     response_model=Dict[str, TaxonModel],
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
@@ -3699,6 +3806,7 @@ def wormsification_taxa_set(
 @app_router.get(
     "/taxon/central/{taxon_id}",
     operation_id="get_taxon_in_central",
+    openapi_extra=access("LOGGED_IN"),
     tags=["Taxonomy Tree"],
     response_model=List[TaxonCentral],
 )
@@ -3721,7 +3829,10 @@ def get_taxon_in_central(
 # Below pragma is because we need the same params as EcoTaxoServer, but we just relay them
 # noinspection PyUnusedLocal
 @app_router.put(
-    "/taxon/central", operation_id="add_taxon_in_central", tags=["Taxonomy Tree"]
+    "/taxon/central",
+    operation_id="add_taxon_in_central",
+    openapi_extra=access("LOGGED_IN"),
+    tags=["Taxonomy Tree"],
 )
 def add_taxon_in_central(
     request: Request,  # injected by FastAPI
@@ -3777,6 +3888,7 @@ def add_taxon_in_central(
 @app_router.get(
     "/taxa/stats/push_to_central",
     operation_id="push_taxa_stats_in_central",
+    openapi_extra=access("LOGGED_IN"),
     tags=["Taxonomy Tree"],
 )
 def push_taxa_stats_in_central(
@@ -3792,6 +3904,7 @@ def push_taxa_stats_in_central(
 @app_router.get(
     "/taxa/pull_from_central",
     operation_id="pull_taxa_update_from_central",
+    openapi_extra=access("LOGGED_IN"),
     tags=["Taxonomy Tree"],
 )
 def pull_taxa_update_from_central(
@@ -3810,6 +3923,7 @@ def pull_taxa_update_from_central(
 @app_router.get(
     "/worms/{aphia_id}",
     operation_id="query_taxa_in_worms",
+    openapi_extra=access("PUBLIC"),
     tags=["Taxonomy Tree"],
     include_in_schema=False,
     response_model=Optional[TaxonModel],
@@ -3830,6 +3944,7 @@ def query_taxa_in_worms(
 @app_router.get(
     "/searchworms/{name}",
     operation_id="search_worms_name",
+    openapi_extra=access("PUBLIC"),
     tags=["Taxonomy Tree"],
     response_model=Optional[List[Dict]],
 )
@@ -3848,6 +3963,7 @@ def search_worms_name(
 @app_router.post(
     "/addworms/",
     operation_id="add_worms_taxon",
+    openapi_extra=access("LOGGED_IN_OPT"),
     tags=["Taxonomy Tree"],
     response_model=Any,
 )
@@ -3866,6 +3982,7 @@ def add_worms_taxon(
 @app_router.put(
     "/taxo_recast",
     operation_id="update_taxonomy_recast",
+    openapi_extra=access("PROJECT_MANAGE"),
     tags=["Taxonomy Tree"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -3885,6 +4002,7 @@ def update_taxonomy_recast(
 @app_router.get(
     "/taxo_recast",
     operation_id="get_taxonomy_recast",
+    openapi_extra=access("PROJECT_READ_LOGGED"),
     tags=["Taxonomy Tree"],
     response_model=Optional[TaxoRecastRsp],
 )
@@ -3925,6 +4043,7 @@ def get_taxonomy_recast(
 @app_router.get(
     "/taxo_recast/search",
     operation_id="search_taxonomy_recast",
+    openapi_extra=access("LOGGED_IN"),
     tags=["Taxonomy Tree"],
     response_model=List[TaxoRecastSearchRsp],
 )
@@ -3963,6 +4082,7 @@ def search_taxonomy_recast(
 @app_router.get(
     "/taxo_worms",
     operation_id="get_taxonomy_worms",
+    openapi_extra=access("LOGGED_IN"),
     tags=["Taxonomy Tree"],
     response_model=Dict[str, int],
 )
@@ -3993,6 +4113,7 @@ def get_taxonomy_worms(
 @app_router.get(
     "/admin/images/{project_id}/digest",
     operation_id="digest_project_images",
+    openapi_extra=access("APP_ADMIN"),
     tags=["WIP"],
     include_in_schema=False,
     response_model=str,
@@ -4017,6 +4138,7 @@ def digest_project_images(
 @app_router.get(
     "/admin/images/cleanup1",
     operation_id="cleanup_images_1",
+    openapi_extra=access("APP_ADMIN"),
     tags=["WIP"],
     include_in_schema=False,
     response_model=str,
@@ -4043,6 +4165,7 @@ def cleanup_images_1(
 @app_router.get(
     "/admin/nightly",
     operation_id="nightly_maintenance",
+    openapi_extra=access("APP_ADMIN"),
     tags=["WIP"],
     include_in_schema=False,
     response_model=int,
@@ -4060,6 +4183,7 @@ def nightly_maintenance(current_user: int = Depends(get_current_user)) -> int:
 @app_router.get(
     "/admin/files_cleanup",
     operation_id="files_cleanup",
+    openapi_extra=access("APP_ADMIN"),
     tags=["WIP"],
     include_in_schema=False,
     response_model=int,
@@ -4078,6 +4202,7 @@ def files_cleanup(
 @app_router.get(
     "/admin/monitor",
     operation_id="activity_monitor",
+    openapi_extra=access("LOGGED_IN"),
     tags=["MONITOR"],
     include_in_schema=False,
     response_model=str,
@@ -4094,6 +4219,7 @@ def activity_monitor(
 @app_router.get(
     "/admin/db/query",
     operation_id="db_direct_query",
+    openapi_extra=access("APP_ADMIN"),
     tags=["admin"],
     include_in_schema=True,
     response_class=MyORJSONResponse,
@@ -4181,7 +4307,11 @@ def technical_import(
 
 
 @app_router.get(
-    "/jobs/", operation_id="list_jobs", tags=["jobs"], response_model=List[JobModel]
+    "/jobs/",
+    operation_id="list_jobs",
+    openapi_extra=access("LOGGED_IN"),
+    tags=["jobs"],
+    response_model=List[JobModel],
 )
 def list_jobs(
     for_admin: bool = Query(
@@ -4217,6 +4347,7 @@ def list_jobs(
 @app_router.get(
     "/jobs/unfinished_predictions",
     operation_id="count_unfinished_prediction_jobs",
+    openapi_extra=access("LOGGED_IN"),
     tags=["jobs"],
     response_model=int,
 )
@@ -4242,7 +4373,11 @@ def count_unfinished_prediction_jobs(
 
 
 @app_router.get(
-    "/jobs/{job_id}/", operation_id="get_job", tags=["jobs"], response_model=JobModel
+    "/jobs/{job_id}/",
+    operation_id="get_job",
+    openapi_extra=access("JOB_OWNER"),
+    tags=["jobs"],
+    response_model=JobModel,
 )
 def get_job(
     job_id: int = Path(
@@ -4264,6 +4399,7 @@ def get_job(
 @app_router.post(
     "/jobs/{job_id}/answer",
     operation_id="reply_job_question",
+    openapi_extra=access("JOB_OWNER"),
     tags=["jobs"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -4296,6 +4432,7 @@ def reply_job_question(
 @app_router.get(
     "/jobs/{job_id}/restart",
     operation_id="restart_job",
+    openapi_extra=access("JOB_OWNER"),
     tags=["jobs"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -4319,7 +4456,12 @@ def restart_job(
             sce.restart(current_user, job_id)
 
 
-@app_router.get("/jobs/{job_id}/log", operation_id="get_job_log_file", tags=["jobs"])
+@app_router.get(
+    "/jobs/{job_id}/log",
+    operation_id="get_job_log_file",
+    openapi_extra=access("JOB_OWNER"),
+    tags=["jobs"],
+)
 def get_job_log_file(
     job_id: int = Path(
         ...,
@@ -4342,6 +4484,7 @@ def get_job_log_file(
 @app_router.get(
     "/jobs/{job_id}/file",
     operation_id="get_job_file",
+    openapi_extra=access("JOB_OWNER"),
     tags=["jobs"],
     responses={
         200: {
@@ -4380,6 +4523,7 @@ def get_job_file(
 @app_router.delete(
     "/jobs/{job_id}",
     operation_id="erase_job",
+    openapi_extra=access("JOB_OWNER"),
     tags=["jobs"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -4412,6 +4556,7 @@ def erase_job(
 @app_router.get(
     "/common_files/",
     operation_id="list_common_files",
+    openapi_extra=access("LOGGED_IN"),
     tags=["CommonFiles"],
     response_model=DirectoryModel,
 )
@@ -4441,6 +4586,7 @@ def list_common_files(
 @app_router.get(
     "/user_files/unpack_status/{upload_id}",
     operation_id="get_unpack_status",
+    openapi_extra=access("LOGGED_IN"),
     tags=["MyFiles"],
     response_model=UnpackStatusModel,
 )
@@ -4486,6 +4632,7 @@ def get_unpack_status(
 @app_router.get(
     "/user_files/{sub_path:path}",
     operation_id="list_user_files",
+    openapi_extra=access("LOGGED_IN"),
     tags=["MyFiles"],
     response_model=DirectoryModel,
 )
@@ -4508,6 +4655,7 @@ def list_user_files(
 @app_router.post(
     "/user_files/",
     operation_id="post_user_file",
+    openapi_extra=access("LOGGED_IN"),
     tags=["MyFiles"],
     responses={
         200: {
@@ -4551,6 +4699,7 @@ async def put_user_file(  # async due to await file store
 @app_router.post(
     "/user_files/mv/",
     operation_id="move_user_file",
+    openapi_extra=access("LOGGED_IN"),
     tags=["MyFiles"],
     responses={
         200: {
@@ -4591,6 +4740,7 @@ def move_user_file(
 @app_router.post(
     "/user_files/rm/",
     operation_id="remove_user_file",
+    openapi_extra=access("LOGGED_IN"),
     tags=["MyFiles"],
     responses={200: {"content": {"application/json": {"example": 0}}}},
     response_model=int,
@@ -4616,6 +4766,7 @@ def remove_user_file(
 @app_router.post(
     "/user_files/create/",
     operation_id="create_user_file",
+    openapi_extra=access("LOGGED_IN"),
     tags=["MyFiles"],
     responses={
         200: {
@@ -4698,6 +4849,7 @@ Paths:
 @app_router.get(
     "/status",
     operation_id="system_status",
+    openapi_extra=access("PUBLIC"),
     tags=["WIP"],
     responses={200: {"content": {"application/json": {"example": system_status_resp}}}},
 )
@@ -4715,7 +4867,12 @@ def system_status(
 # ######################## END OF WIP
 
 
-@app_router.get("/error", operation_id="system_error", tags=["misc"])
+@app_router.get(
+    "/error",
+    operation_id="system_error",
+    openapi_extra=access("LOGGED_IN"),
+    tags=["misc"],
+)
 def system_error(_current_user: int = Depends(get_current_user)) -> None:
     """
     **Return a 500 internal error**, on purpose so the stack trace is visible and client
@@ -4728,6 +4885,7 @@ def system_error(_current_user: int = Depends(get_current_user)) -> None:
 @app_router.get(
     "/noop",
     operation_id="do_nothing",
+    openapi_extra=access("LOGGED_IN"),
     tags=["misc"],
     response_model=Union[ObjectHeaderModel, HistoricalClassificationModel],
 )
@@ -4742,7 +4900,11 @@ def do_nothing(_current_user: int = Depends(get_current_user)):
 
 
 @app_router.get(
-    "/constants", operation_id="used_constants", tags=["misc"], response_model=Constants
+    "/constants",
+    operation_id="used_constants",
+    openapi_extra=access("PUBLIC"),
+    tags=["misc"],
+    response_model=Constants,
 )
 def used_constants() -> Constants:
     """
@@ -4757,6 +4919,7 @@ def used_constants() -> Constants:
 @app_router.get(
     "/ml_models",
     operation_id="query_ml_models",
+    openapi_extra=access("PUBLIC"),
     tags=["misc"],
     response_model=List[MLModel],
 )
@@ -4772,6 +4935,7 @@ def query_ml_models() -> List[MLModel]:
 @app_router.get(
     "/migrated_ids",
     operation_id="get_migrated_ids",
+    openapi_extra=access("PUBLIC"),
     tags=["misc"],
     response_model=MigratedIDsRsp,
 )
@@ -4818,6 +4982,7 @@ def get_migrated_ids(
 @app_router.get(
     "/vault/{dir_id}/{img_in_dir}",
     operation_id="get_image",
+    openapi_extra=access("PUBLIC"),
     tags=["image"],
     include_in_schema=False,
 )
