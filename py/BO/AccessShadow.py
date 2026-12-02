@@ -20,15 +20,13 @@ import functools
 import inspect
 from typing import Any, Callable, Optional, Sequence, Tuple, TypeVar
 
+from BO.AccessControl import NOT_AUTHORIZED, NOT_FOUND, AccessControl, Resource, Subject
 from helpers.AppConfig import Config
 from helpers.DynamicLogs import get_logger
 
 logger = get_logger("access_shadow")
 
 ALLOW = "allow"
-# Same messages as BO.Rights, not imported: BO.Rights imports this module
-NOT_AUTHORIZED = "Not authorized"
-NOT_FOUND = "Not found"
 
 # What a RightsBO check asks: (session, user id or None, action, resource).
 # resource: ("project", id) / ("projects", ids) / ("global",).
@@ -38,9 +36,7 @@ Question = Optional[Tuple[Any, Optional[int], Any, Tuple[Any, ...]]]
 F = TypeVar("F", bound=Callable[..., Any])
 
 
-def _resource(spec: Tuple[Any, ...]):
-    from BO.AccessControl import Resource  # local: BO.AccessControl imports BO.Rights
-
+def _resource(spec: Tuple[Any, ...]) -> Resource:
     kind = spec[0]
     if kind == "project":
         return Resource.project(spec[1])
@@ -65,8 +61,6 @@ def compare(method: str, question: Question, old: str) -> None:
     if question is None:
         return
     try:
-        from BO.AccessControl import AccessControl, Subject
-
         session, user_id, action, spec = question
         decision = AccessControl(session).probe(Subject(user_id), action, _resource(spec))
         new = ALLOW if decision.allowed else (decision.reason or NOT_AUTHORIZED)

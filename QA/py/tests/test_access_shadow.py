@@ -10,8 +10,15 @@ import BO.AccessControl as access_control
 import BO.AccessShadow as access_shadow
 from API_operations.CRUD.Projects import ProjectsService
 from BO.Rights import Action, RightsBO
+from DB.User import User, UserStatus
+from DB.helpers.ORM import select
 from helpers.AppConfig import Config
-from tests.credentials import ADMIN_AUTH, ADMIN_USER_ID, ORDINARY_USER_USER_ID
+from tests.credentials import (
+    ADMIN_AUTH,
+    ADMIN_USER_ID,
+    ORDINARY_USER_USER_ID,
+    USERS_ADMIN_USER_ID,
+)
 from tests.test_import import create_project
 
 PROJECT_URL = "/projects/{project_id}"
@@ -122,3 +129,35 @@ def test_disabled_shadow_leaves_the_check_untouched(monkeypatch, shadow_log):
     assert wrapped(None, 12) == 12
     assert asked == []
     assert _shadow_lines(shadow_log, "") == []
+
+
+GLOBAL_ACTIONS = [
+    Action.CREATE_PROJECT,
+    Action.ADMINISTRATE_APP,
+    Action.ADMINISTRATE_USERS,
+    Action.CREATE_TAXON,
+]
+
+
+def test_global_actions_agree_with_rights_for_every_user(fastapi):
+    # AccessControl decides global actions with its own table (GLOBAL_MATRIX), not with
+    # RightsBO.get_allowed_actions: both must give the same answers, for every active user
+    # of the test DB, among them a project manager, a users admin and the app admin.
+    create_project(ORDINARY_USER_USER_ID, "Shadow global, managed")
+    with ProjectsService() as sce:
+        users = sce.session.scalars(
+            select(User).where(User.status == UserStatus.active.value)
+        ).all()
+        assert {ADMIN_USER_ID, ORDINARY_USER_USER_ID, USERS_ADMIN_USER_ID} <= {
+            u.id for u in users
+        }
+        acl = access_control.AccessControl(sce.session)
+        for a_user in users:
+            old = set(RightsBO.get_allowed_actions(a_user))
+            for action in GLOBAL_ACTIONS:
+                new = acl.probe(
+                    access_control.Subject(a_user.id),
+                    action,
+                    access_control.Resource.global_(),
+                )
+                assert new.allowed == (action in old), (a_user.id, action.name)
