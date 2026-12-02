@@ -98,19 +98,32 @@ class UserFilesDirectory(object):
             path.lstrip(os.path.sep)
         ) == self._root_path.joinpath(self.trash_directory)
 
+    def resolve_path(self, rel_path: str) -> Path:
+        root = self._root_path.resolve()
+        rel = rel_path.lstrip(os.path.sep)
+        if not rel:
+            raise UnprocessableEntityException("Empty path")
+        candidate = (root / rel).resolve()
+        if candidate == root or root not in candidate.parents:
+            raise UnprocessableEntityException("Invalid path")
+        return candidate
+
     def has_extraction_in_progress(self, path: str) -> bool:
         """
         Whether the folder at path holds, at any depth, an archive extraction registered
-        as in progress, i.e. a staging folder that the extraction will publish into its
-        parent when done. From the registry, not a walk of the folder which can be big.
+        as in progress, or whether the file at path lies inside an active extraction
+        staging folder. From the registry, not a walk of the folder which can be big.
         """
         abs_path: Path = self._root_path.joinpath(path.lstrip(os.path.sep)).absolute()
-        if not abs_path.is_dir() or abs_path.is_symlink():
+        if abs_path.is_symlink():
             return False
-        return any(
-            a_staging == abs_path or abs_path in a_staging.parents
-            for a_staging in active_stagings(get_unpack_registry_dir())
-        )
+        stagings = active_stagings(get_unpack_registry_dir())
+        if abs_path.is_dir():
+            return any(
+                a_staging == abs_path or abs_path in a_staging.parents
+                for a_staging in stagings
+            )
+        return any(a_staging in abs_path.parents for a_staging in stagings)
 
     def _no_extraction_inside_throw(self, path: str) -> None:
         """Moving or removing such a folder would take the extraction in progress away"""

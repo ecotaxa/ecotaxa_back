@@ -4044,6 +4044,22 @@ UPDATE alembic_version SET version_num='324867bfe911' WHERE alembic_version.vers
 
 COMMIT;
 
+BEGIN;
+
+-- Running upgrade 324867bfe911 -> 0a4ff97388a9
+
+UPDATE users SET usercreationreason = '' WHERE usercreationreason IS NULL;
+UPDATE users SET usercreationdate = '2017-01-01 00:00:00' WHERE usercreationdate IS NULL;
+
+ALTER TABLE users ALTER COLUMN usercreationreason SET DEFAULT '';
+ALTER TABLE users ALTER COLUMN usercreationreason SET NOT NULL;
+ALTER TABLE users ALTER COLUMN usercreationdate SET DEFAULT now();
+ALTER TABLE users ALTER COLUMN usercreationdate SET NOT NULL;
+
+UPDATE alembic_version SET version_num='0a4ff97388a9' WHERE alembic_version.version_num = '324867bfe911';
+
+COMMIT;
+
 ------- Leave on tail
 
 ALTER TABLE alembic_version REPLICA IDENTITY FULL;

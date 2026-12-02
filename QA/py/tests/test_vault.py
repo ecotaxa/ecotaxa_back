@@ -2,6 +2,8 @@
 # This file is part of Ecotaxa, see license.md in the application root directory for license informations.
 # Copyright (C) 2015-2026  Picheral, Colin, Irisson (UPMC-CNRS)
 #
+import io
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -126,3 +128,50 @@ def test_ensure_there_cleans_temp_file_on_store_error(tmp_path):
     assert mock_resp.__exit__.called or mock_resp.close.called
     assert len(created_tmp_files) == 1
     assert not created_tmp_files[0].exists()
+
+
+def test_store_image_stream_writes_via_part_and_replaces(tmp_path):
+    vault = Vault(str(tmp_path))
+    orig_replace = os.replace
+    seen_replace = []
+
+    def _spy_replace(src, dst):
+        src_p = Path(src)
+        dst_p = Path(dst)
+        seen_replace.append((src_p.name, dst_p.name, src_p.read_bytes(), dst_p.exists()))
+        orig_replace(src, dst)
+
+    with patch("FS.Vault.os.replace", side_effect=_spy_replace):
+        sub_path = vault.store_image_stream(
+            io.BytesIO(b"img-bytes"), ".jpg", 123, mini=False
+        )
+
+    assert sub_path == "0000/0123.jpg"
+    assert seen_replace == [("0123.jpg.part", "0123.jpg", b"img-bytes", False)]
+    final_path = tmp_path / "0000" / "0123.jpg"
+    part_path = tmp_path / "0000" / "0123.jpg.part"
+    assert final_path.read_bytes() == b"img-bytes"
+    assert not part_path.exists()
+
+
+def test_store_image_stream_cleans_part_on_stream_failure(tmp_path):
+    vault = Vault(str(tmp_path))
+
+    class FailingStream(io.RawIOBase):
+        def __init__(self):
+            self._calls = 0
+
+        def readable(self):
+            return True
+
+        def read(self, size=-1):
+            self._calls += 1
+            if self._calls == 1:
+                return b"partial"
+            raise RuntimeError("stream interrupted")
+
+    with pytest.raises(RuntimeError, match="stream interrupted"):
+        vault.store_image_stream(FailingStream(), ".png", 124, mini=True)
+
+    assert not (tmp_path / "0000" / "0124_mini.png").exists()
+    assert not (tmp_path / "0000" / "0124_mini.png.part").exists()

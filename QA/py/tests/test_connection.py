@@ -4,6 +4,7 @@
 #
 from unittest.mock import MagicMock, patch
 
+import psycopg
 import pytest
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
@@ -11,6 +12,7 @@ from DB.helpers.Connection import (
     Connection,
     DatabaseConnectionException,
     TimeEvictedQueue,
+    turn_localhost_for_docker,
 )
 from helpers.CustomException import BaseAppException, ServiceUnavailableException
 
@@ -140,3 +142,44 @@ def test_put_moves_already_invalidated_and_failed_expired_to_bottom():
 
     c_exp_fail.invalidate.assert_called_once_with()
     assert q.get_nowait() is c_live
+
+
+def test_turn_localhost_for_docker_inside_container(monkeypatch):
+    monkeypatch.setattr("DB.helpers.Connection.os.getcwd", lambda: "/app/py")
+    monkeypatch.setattr(
+        "DB.helpers.Connection._get_default_gateway", lambda: "172.17.0.1"
+    )
+    assert turn_localhost_for_docker("localhost") == "172.17.0.1"
+    assert turn_localhost_for_docker("pg-host") == "pg-host"
+
+
+def test_turn_localhost_for_docker_outside_container(monkeypatch):
+    monkeypatch.setattr("DB.helpers.Connection.os.getcwd", lambda: "/home/dev/py")
+    assert turn_localhost_for_docker("localhost") == "localhost"
+
+
+def test_get_raw_psycopg_connection_uses_docker_gateway(monkeypatch):
+    mock_config = MagicMock()
+    mock_config.get_db_address.return_value = ("localhost", 5432, "ecotaxa")
+    mock_config.get_db_credentials.return_value = ("postgres", "secret")
+    mock_conn = MagicMock()
+
+    monkeypatch.setattr("DB.helpers.Connection.Config", lambda: mock_config)
+    monkeypatch.setattr("DB.helpers.Connection.os.getcwd", lambda: "/app/py")
+    monkeypatch.setattr(
+        "DB.helpers.Connection._get_default_gateway", lambda: "172.17.0.1"
+    )
+
+    with patch("DB.helpers.Connection.psycopg.connect", return_value=mock_conn) as pconnect:
+        conn = Connection.get_raw_psycopg_connection(
+            read_only=True,
+            isolation_level=psycopg.IsolationLevel.REPEATABLE_READ,
+        )
+
+    assert conn is mock_conn
+    pconnect.assert_called_once()
+    assert pconnect.call_args.kwargs["host"] == "172.17.0.1"
+    assert pconnect.call_args.kwargs["port"] == 5432
+    assert pconnect.call_args.kwargs["dbname"] == "ecotaxa"
+    assert mock_conn.read_only is True
+    assert mock_conn.isolation_level == psycopg.IsolationLevel.REPEATABLE_READ

@@ -3,6 +3,7 @@
 # Copyright (C) 2015-2020  Picheral, Colin, Irisson (UPMC-CNRS)
 #
 import logging
+import os
 import time
 from typing import Any, ClassVar, Optional
 
@@ -31,6 +32,42 @@ def check_sqlalchemy_version() -> None:
             expected_version,
         )
         exit(-1)
+
+
+#
+# In postgresql.conf, postgresql has to listen to docker0 interface, typically:
+#    listen_addresses = '127.0.0.1,172.17.0.1'       # what IP address(es) to listen on;
+# as docker0 interface has 172.17.0.1 address
+# Also in pg_hba.conf:
+#    host    all             all             172.17.0.2/32           md5 or peer or trust
+# as running docker processes are on 172.17.0.2
+#
+def _get_default_gateway() -> str:  # pragma: no cover
+    with open("/proc/net/route") as route_file:
+        for a_line in route_file:
+            # Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT
+            # eth0	00000000	010011AC	0003	0	0	0	00000000	0	0	0
+            fields = a_line.split()
+            if fields[1] == "00000000":  # default route
+                gw = fields[2]
+                ip = [gw[i : i + 2] for i in range(6, -1, -2)]
+                ip_parts = [str(int(i, 16)) for i in ip]
+                return ".".join(ip_parts)
+    return ""
+
+
+def turn_localhost_for_docker(host: str) -> str:  # pragma: no cover
+    """Turn localhost to the address as seen from inside the container
+    For win & mac0s there is a solution, environment var host.docker.internal
+     but https://github.com/docker/for-linux/issues/264
+    """
+    if host == "localhost" and os.getcwd().startswith("/app"):
+        # noinspection PyBroadException
+        try:
+            return _get_default_gateway()
+        except Exception:
+            pass
+    return host
 
 
 class TimeEvictedQueue(Queue):
@@ -230,14 +267,23 @@ class Connection(object):
         return self._meta
 
     @staticmethod
-    def get_raw_psycopg_connection(read_only: bool = False) -> psycopg.Connection[Any]:
+    def get_raw_psycopg_connection(
+        read_only: bool = False,
+        isolation_level: Optional[psycopg.IsolationLevel] = None,
+    ) -> psycopg.Connection[Any]:
         """
         Open a standalone raw psycopg Connection independent of SQLAlchemy,
         using the application Config singleton.
         Caller is responsible for closing it (e.g. using a `with` statement).
+
+        :param read_only: Connect to the read-only DB endpoint and force
+            read-only transactions.
+        :param isolation_level: Optional isolation level for the connection's
+            transactions, e.g. `psycopg.IsolationLevel.REPEATABLE_READ`.
         """
         config = Config()
         host, port, db = config.get_db_address(read_only)
+        host = turn_localhost_for_docker(host)
         user, password = config.get_db_credentials(read_only)
         conn = psycopg.connect(
             user=user,
@@ -249,6 +295,12 @@ class Connection(object):
             options="-c enable_partitionwise_join=on -c enable_partitionwise_aggregate=on",
             client_encoding="utf8",
         )
-        if read_only:
-            conn.read_only = True
+        try:
+            if read_only:
+                conn.read_only = True
+            if isolation_level is not None:
+                conn.isolation_level = isolation_level
+        except Exception:
+            conn.close()
+            raise
         return conn

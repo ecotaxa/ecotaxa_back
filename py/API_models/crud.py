@@ -161,11 +161,13 @@ class _FullUserModel(_MinimalUserModel):
         examples=["0000-0001-2345-6789"],
     )
     usercreationdate = Field(
+        default=None,
         title="User creation date",
         description="The date of creation of the user, as text formatted according to the ISO 8601 standard.",
         examples=["2020-11-05T12:31:48.299713"],
     )
     usercreationreason = Field(
+        default=None,
         title="User creation reason",
         description="Paragraph describing the usage of EcoTaxa made by the user.",
         examples=["Analysis of size and shapes of plastic particles"],

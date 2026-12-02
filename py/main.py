@@ -156,6 +156,7 @@ from API_operations.admin.Database import DatabaseService
 from API_operations.admin.FilesCleanup import FilesCleanupService
 from API_operations.admin.ImageManager import ImageManagerService
 from API_operations.admin.NightlyJob import NightlyJobService
+from API_operations.admin.TechnicalImport import TechnicalImportService
 from API_operations.exports.DarwinCore import DarwinCoreExport
 from API_operations.exports.ForProject import (
     ProjectExport,
@@ -163,6 +164,7 @@ from API_operations.exports.ForProject import (
     SummaryProjectExport,
     BackupProjectExport,
 )
+from API_operations.exports.Technical import Technical
 from API_operations.helpers.Service import Service
 from API_operations.imports.Import import FileImport
 from API_operations.imports.SimpleImport import SimpleImport
@@ -220,7 +222,7 @@ api_logger = get_api_logger()
 
 app = FastAPI(
     title="EcoTaxa",
-    version="0.0.58",
+    version="0.0.59",
     # openapi URL as seen from navigator, this is included when /docs is required
     # which serves swagger-ui JS app. Stay in /api sub-path.
     openapi_url="/api/openapi.json",
@@ -4139,6 +4141,65 @@ def direct_db_query(
     return MyORJSONResponse(ret)
 
 
+@app_router.post(
+    "/admin/technical_export",
+    operation_id="technical_export",
+    tags=["admin"],
+    include_in_schema=True,
+    response_model=int,
+)
+def technical_export(
+    project_id: int = Query(
+        ..., description="Internal, numeric id of the project.", examples=[1]
+    ),
+    current_user: int = Depends(get_current_user),
+) -> int:
+    """
+    Start a technical PG dump-like export job for the given project, including its vault images.
+
+    🔒 Current user needs *Manage* right on the requested project (or Admin).
+    """
+    with Technical(project_id=project_id) as sce:
+        with RightsThrower():
+            rsp = sce.run(current_user)
+    return rsp.job_id
+
+
+@app_router.post(
+    "/admin/technical_import",
+    operation_id="technical_import",
+    tags=["admin"],
+    include_in_schema=True,
+    response_model=int,
+)
+def technical_import(
+    archive_name: str = Query(
+        ...,
+        description="Name (or relative path) of the .tar.zst archive in the current user's directory.",
+        examples=["export__TEK_1_20261127_0742.tar.zst"],
+    ),
+    target_project_id: Optional[int] = Query(
+        None,
+        ge=1,
+        description="Optional target project ID to move all imported data to instead of the original project ID.",
+        examples=[42],
+    ),
+    current_user: int = Depends(get_current_user),
+) -> int:
+    """
+    Start a technical PG dump-like import job for a project archive (.tar.zst)
+    from the current user's directory.
+
+    🔒 Admin only (requires ENABLE_TECH_IMPORT to be enabled).
+    """
+    with TechnicalImportService(
+        archive_name=archive_name, target_project_id=target_project_id
+    ) as sce:
+        with RightsThrower():
+            job_id = sce.run(current_user)
+    return job_id
+
+
 # ######################## END OF ADMIN
 
 
@@ -4296,7 +4357,11 @@ def get_job_log_file(
     tags=["jobs"],
     responses={
         200: {
-            "content": {"application/zip": {}, "text/tab-separated-values": {}},
+            "content": {
+                "application/zip": {},
+                "text/tab-separated-values": {},
+                "application/zstd": {},
+            },
             "description": "Return the produced file.",
         }
     },
