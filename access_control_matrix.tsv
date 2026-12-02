@@ -10,6 +10,8 @@ job	Prediction	JOB	PredictForProject	get_current_user	PROJECT_ANNOTATE	enforce	A
 job	SimpleImport	JOB	SimpleImport	get_current_user	PROJECT_ANNOTATE	enforce	ANNOTATE	project	per access level	Annotate	Annotate	Annotate	enforce	same	
 job	Subset	JOB	SubsetServiceOnProject	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	READ on source + ADMINISTRATE on destination project
 job	SummaryExport	JOB	SummaryProjectExport	get_current_user	PROJECT_MANAGE	enforce	EXPORT	projects	per access level	Annotate	Annotate	any active user	enforce	label (export ladder -> EXPORT / EXPORT_FULL)	
+job	TechnicalExport	JOB	Technical	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	
+job	TechnicalImport	JOB	TechnicalImportService	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
 openid	openid_callback	GET	/callback	none	PUBLIC	none		none	anyone				enforce	same	
 openid	openid_login	GET	/login	none	PUBLIC	none		none	anyone				enforce	same	
 openid	openid_logout	GET	/logout	none	PUBLIC	none		none	anyone				enforce	same	
@@ -50,6 +52,8 @@ rest	acquisition_query	GET	/acquisition/{acquisition_id}	get_optional_current_us
 rest	acquisitions_search	GET	/acquisitions/search	get_optional_current_user	PROJECT_VIEW	enforce	READ	projects	per access level	View	any active user	anyone	enforce	same	
 rest	update_acquisitions	POST	/acquisition_set/update	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	projects (of the parents)	per access level	Manage	Manage	Manage	enforce	same	
 rest	db_direct_query	GET	/admin/db/query	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
+rest	technical_export	POST	/admin/technical_export	get_current_user	PROJECT_MANAGE	enforce	ADMINISTRATE	project	per access level	Manage	Manage	Manage	enforce	same	
+rest	technical_import	POST	/admin/technical_import	get_current_user	APP_ADMIN	enforce	ADMINISTRATE_APP	global	app admin				enforce	same	
 rest	login	POST	/login	none	PUBLIC	none		none	anyone				enforce	same	
 rest	refresh_token	POST	/token/refresh	none	PUBLIC	none		none	anyone				enforce	same	
 rest	revoke_token	POST	/token/revoke	none	PUBLIC	none		none	anyone				enforce	same	

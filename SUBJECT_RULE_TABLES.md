@@ -10,8 +10,8 @@ Every answer a subject can get for an action, whatever the resource, relation or
 
 | # | action | ANONYMOUS | USER | USERS_ADMIN | APP_ADMIN | n entry points |
 |---|---|---|---|---|---|---|
-| 1 | ADMINISTRATE | ✗ / 403·nt | ✓ / ✗ / 404 / filt | ✗ / 404 / filt | ✓ | 28 |
-| 2 | ADMINISTRATE_APP | 403·nt | ✗ | ✗ | ✓ | 7 |
+| 1 | ADMINISTRATE | ✗ / 403·nt | ✓ / ✗ / 404 / filt | ✗ / 404 / filt | ✓ | 30 |
+| 2 | ADMINISTRATE_APP | 403·nt | ✗ | ✗ | ✓ | 9 |
 | 3 | ADMINISTRATE_USERS | ✗ / 403·nt | ✗ / filt | ✓ | ✓ | 11 |
 | 4 | ANNOTATE | ✗ / 403·nt | ✓ / ✗ | ✗ | ✓ | 11 |
 | 5 | EXPORT | 403·nt | ✓ / ✗ | ✓ / ✗ | ✓ | 6 |
@@ -26,10 +26,10 @@ Same, split by resource kind. `(set)` = several projects, each must pass.
 
 | # | action | resource | ANONYMOUS | USER | USERS_ADMIN | APP_ADMIN | n entry points |
 |---|---|---|---|---|---|---|---|
-| 1 | ADMINISTRATE | project | ✗ / 403·nt | ✓ / ✗ | ✗ | ✓ | 12 |
+| 1 | ADMINISTRATE | project | ✗ / 403·nt | ✓ / ✗ | ✗ | ✓ | 14 |
 | 2 | ADMINISTRATE | projects (set) | 403·nt | ✓ / ✗ / 404 / filt | ✗ / 404 / filt | ✓ | 11 |
 | 3 | ADMINISTRATE | projects (of the parents) (set) · object_set (set) | 403·nt | ✓ / ✗ | ✗ | ✓ | 5 |
-| 4 | ADMINISTRATE_APP | global | 403·nt | ✗ | ✗ | ✓ | 7 |
+| 4 | ADMINISTRATE_APP | global | 403·nt | ✗ | ✗ | ✓ | 9 |
 | 5 | ADMINISTRATE_USERS | global | ✗ / 403·nt | ✗ / filt | ✓ | ✓ | 11 |
 | 6 | ANNOTATE | project | ✗ / 403·nt | ✓ / ✗ | ✗ | ✓ | 9 |
 | 7 | ANNOTATE | object_set (set) | 403·nt | ✓ / ✗ | ✗ | ✓ | 2 |
@@ -41,17 +41,17 @@ Same, split by resource kind. `(set)` = several projects, each must pass.
 | 13 | none | none | ✓ | ✓ | ✓ | ✓ | 27 |
 | 14 | require_user | none | ✓ / ✗ / 403·nt | ✓ | ✓ | ✓ | 34 |
 
-## 3. Subject × action × relation × resource  (20 groups for 157 rows)
+## 3. Subject × action × relation × resource  (20 groups for 161 rows)
 
 Relation = privilege on one project; `USER` alone = no relation (resource is not a project or a job). Sets of projects and jobs have extra relations, in 3a / 3b. Entry points with the same answers in every column are one group.
 
 | # | action | resource | ANONYMOUS | USER:none | USER:View | USER:Annotate | USER:Manage | USERS_ADMIN | APP_ADMIN | USER | n entry points |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | ADMINISTRATE | projects (set) · project · projects (of the parents) (set) · object_set (set) | 403·nt | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |  | 23 |
+| 1 | ADMINISTRATE | projects (set) · project · projects (of the parents) (set) · object_set (set) | 403·nt | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |  | 25 |
 | 2 | ADMINISTRATE | projects (set) | 403·nt | 404 | 404 | 404 | ✓ | 404 | ✓ |  | 2 |
 | 3 | ADMINISTRATE | projects (set) | 403·nt | filt | filt | filt | ✓ | filt | ✓ |  | 2 |
 | 4 | ADMINISTRATE | project | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |  | 1 |
-| 5 | ADMINISTRATE_APP | global | 403·nt |  |  |  |  | ✗ | ✓ | ✗ | 7 |
+| 5 | ADMINISTRATE_APP | global | 403·nt |  |  |  |  | ✗ | ✓ | ✗ | 9 |
 | 6 | ADMINISTRATE_USERS | global | 403·nt |  |  |  |  | ✓ | ✓ | ✗ | 6 |
 | 7 | ADMINISTRATE_USERS | global | ✗ |  |  |  |  | ✓ | ✓ | ✗ | 4 |
 | 8 | ADMINISTRATE_USERS | global | 403·nt |  |  |  |  | ✓ | ✓ | filt | 1 |
@@ -90,20 +90,20 @@ Relation of the caller to the job. `APP_ADMIN` bypasses it (see the main table).
 |---|---|---|---|---|---|---|---|
 | 1 | READ | job | ✓ | ✗ | ✓ | ✗ | 6 |
 
-## 4. Subject × action × relation × resource × probe  (30 groups for 157 rows)
+## 4. Subject × action × relation × resource × probe  (30 groups for 161 rows)
 
 Each answer is marked with the probe outcome: no mark = probed and matching, `≠` known difference (probe got another answer, see PROBE_REPORT.md), `ᴾ` decided policy not in the code yet (strict xfail), `ˢ` skipped (mixed set on a single-project recipe), `ⁿ` not probed (no recipe: external service, auth flow…). Relation = privilege on one project; `USER` alone = no relation (resource is not a project or a job). Sets of projects and jobs have extra relations, in 4a / 4b. Entry points with the same answers in every column are one group.
 
 | # | action | resource | entry points | ANONYMOUS | USER:none | USER:View | USER:Annotate | USER:Manage | USERS_ADMIN | APP_ADMIN | USER | n entry points |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | ADMINISTRATE | projects (set) · projects (of the parents) (set) · object_set (set) · project | `DarwinCoreExport` · `update_taxonomy_recast` · `update_acquisitions` · `create_collection` · `darwin_core_format_export` · `update_collection` · `erase_object_set` · `reset_object_set_to_predicted` · `revert_object_set_to_history` · `update_object_set` · `update_processes` · `create_project` (clone (on the source project)) · `erase_project` · `patch_project` · `project_merge` · `project_recompute_geography` · `project_recompute_sunpos` · `project_set_get_user_stats` · `update_project` · `update_samples` | 403·nt | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |  | 20 |
-| 2 | ADMINISTRATE | project | `Subset` · `project_subset` | 403·ntⁿ | ✗ⁿ | ✗ⁿ | ✗ⁿ | ✓ⁿ | ✗ⁿ | ✓ⁿ |  | 2 |
+| 2 | ADMINISTRATE | project | `Subset` · `TechnicalExport` · `technical_export` · `project_subset` | 403·ntⁿ | ✗ⁿ | ✗ⁿ | ✗ⁿ | ✓ⁿ | ✗ⁿ | ✓ⁿ |  | 4 |
 | 3 | ADMINISTRATE | projects (set) | `erase_collection` · `get_collection` | 403·nt | 404 | 404 | 404 | ✓ | 404 | ✓ |  | 2 |
 | 4 | ADMINISTRATE | projects (set) | `list_collections` · `search_collections` | 403·nt | filt | filt | filt | ✓ | filt | ✓ |  | 2 |
 | 5 | ADMINISTRATE | projects (set) | `patch_collection` | 403·nt | ✗≠ | ✗≠ | ✗≠ | ✓≠ | ✗≠ | ✓ |  | 1 |
 | 6 | ADMINISTRATE | project | `project_query` (when managing / updating) | ✗≠ | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |  | 1 |
 | 7 | ADMINISTRATE_APP | global | `FilesCleanup` · `cleanup_images_1` · `digest_project_images` · `files_cleanup` · `db_direct_query` | 403·nt |  |  |  |  | ✗ | ✓ | ✗ | 5 |
-| 8 | ADMINISTRATE_APP | global | `NightlyMaintenance` · `nightly_maintenance` | 403·ntⁿ |  |  |  |  | ✗ⁿ | ✓ⁿ | ✗ⁿ | 2 |
+| 8 | ADMINISTRATE_APP | global | `NightlyMaintenance` · `TechnicalImport` · `nightly_maintenance` · `technical_import` | 403·ntⁿ |  |  |  |  | ✗ⁿ | ✓ⁿ | ✗ⁿ | 4 |
 | 9 | ADMINISTRATE_USERS | global | `get_guest` · `get_guests` · `search_guest` | 403·nt |  |  |  |  | ✓ | ✓ | ✗≠ | 3 |
 | 10 | ADMINISTRATE_USERS | global | `update_guest` · `update_organization` · `update_user` | 403·nt |  |  |  |  | ✓ | ✓ | ✗ | 3 |
 | 11 | ADMINISTRATE_USERS | global | `create_guest` · `get_organizations` | ✗ |  |  |  |  | ✓ | ✓ | ✗≠ | 2 |

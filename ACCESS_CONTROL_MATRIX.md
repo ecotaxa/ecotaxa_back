@@ -22,8 +22,8 @@ Global actions: `require_user` (any active user — includes project and taxon c
 
 | call | action | entry points |
 |---|---|---|
-| enforce | ADMINISTRATE | 26 |
-| enforce | ADMINISTRATE_APP | 7 |
+| enforce | ADMINISTRATE | 28 |
+| enforce | ADMINISTRATE_APP | 9 |
 | enforce | ADMINISTRATE_USERS | 11 |
 | enforce | ANNOTATE | 11 |
 | enforce | EXPORT | 4 |
@@ -36,7 +36,7 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | require_user | - | 33 |
 | require_user + enforce (clone) | ADMINISTRATE (clone source only) | 1 |
 
-**153 entry points** — 3 with a policy change or a TODO.
+**157 entry points** — 3 with a policy change or a TODO.
 
 ## Policy changes and TODOs
 
@@ -48,13 +48,15 @@ Global actions: `require_user` (any active user — includes project and taxon c
 
 ## Entry points
 
-### enforce ADMINISTRATE  (26)
+### enforce ADMINISTRATE  (28)
 
 | operation_id | path | resource | PRIVATE | PUBLIC | OPEN | requirement | mode | change | notes |
 |---|---|---|---|---|---|---|---|---|---|
 | `DarwinCoreExport` | `JOB DarwinCoreExport` | projects | Manage | Manage | Manage | per access level | enforce | same |  |
 | `Subset` | `JOB SubsetServiceOnProject` | project | Manage | Manage | Manage | per access level | enforce | same | READ on source + ADMINISTRATE on destination project |
+| `TechnicalExport` | `JOB Technical` | project | Manage | Manage | Manage | per access level | enforce | same |  |
 | `update_acquisitions` | `POST /acquisition_set/update` | projects (of the parents) | Manage | Manage | Manage | per access level | enforce | same |  |
+| `technical_export` | `POST /admin/technical_export` | project | Manage | Manage | Manage | per access level | enforce | same |  |
 | `list_collections` | `GET /collections` | projects | Manage | Manage | Manage | per access level | probe (filter / 404) | same |  |
 | `create_collection` | `POST /collections/create` | projects | Manage | Manage | Manage | per access level | enforce | same |  |
 | `darwin_core_format_export` | `POST /collections/export/darwin_core` | projects | Manage | Manage | Manage | per access level | enforce | same |  |
@@ -79,17 +81,19 @@ Global actions: `require_user` (any active user — includes project and taxon c
 | `update_samples` | `POST /sample_set/update` | projects (of the parents) | Manage | Manage | Manage | per access level | enforce | same |  |
 | `update_taxonomy_recast` | `PUT /taxo_recast` | projects | Manage | Manage | Manage | per access level | enforce | same |  |
 
-### enforce ADMINISTRATE_APP  (7)
+### enforce ADMINISTRATE_APP  (9)
 
 | operation_id | path | resource | PRIVATE | PUBLIC | OPEN | requirement | mode | change | notes |
 |---|---|---|---|---|---|---|---|---|---|
 | `FilesCleanup` | `JOB FilesCleanupService` | global |  |  |  | app admin | enforce | same |  |
 | `NightlyMaintenance` | `JOB NightlyJobService` | global |  |  |  | app admin | enforce | same |  |
+| `TechnicalImport` | `JOB TechnicalImportService` | global |  |  |  | app admin | enforce | same |  |
 | `db_direct_query` | `GET /admin/db/query` | global |  |  |  | app admin | enforce | same |  |
 | `files_cleanup` | `GET /admin/files_cleanup` | global |  |  |  | app admin | enforce | same |  |
 | `cleanup_images_1` | `GET /admin/images/cleanup1` | global |  |  |  | app admin | enforce | same |  |
 | `digest_project_images` | `GET /admin/images/{project_id}/digest` | global |  |  |  | app admin | enforce | same |  |
 | `nightly_maintenance` | `GET /admin/nightly` | global |  |  |  | app admin | enforce | same |  |
+| `technical_import` | `POST /admin/technical_import` | global |  |  |  | app admin | enforce | same |  |
 
 ### enforce ADMINISTRATE_USERS  (11)
 
