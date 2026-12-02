@@ -10,6 +10,7 @@ import BO.AccessControl as access_control
 import BO.AccessShadow as access_shadow
 from API_operations.CRUD.Projects import ProjectsService
 from BO.Rights import Action, RightsBO
+from helpers.AppConfig import Config
 from tests.credentials import ADMIN_AUTH, ADMIN_USER_ID, ORDINARY_USER_USER_ID
 from tests.test_import import create_project
 
@@ -108,10 +109,14 @@ def test_empty_sets_are_not_compared(fastapi, shadow_log):
     assert _shadow_lines(shadow_log, "error") == []
 
 
-def test_disabled_shadow_leaves_the_check_untouched(monkeypatch):
-    monkeypatch.setattr(access_shadow, "ENABLED", False)
+def test_disabled_shadow_leaves_the_check_untouched(monkeypatch, shadow_log):
+    monkeypatch.setattr(Config, "get_access_shadow", lambda self: False)
+    asked = []
 
     def check(session, user_id):
         return user_id
 
-    assert access_shadow.shadow_check(lambda **_: None)(check) is check
+    wrapped = access_shadow.shadow_check(lambda **kw: asked.append(kw))(check)
+    assert wrapped(None, 12) == 12
+    assert asked == []
+    assert _shadow_lines(shadow_log, "") == []
