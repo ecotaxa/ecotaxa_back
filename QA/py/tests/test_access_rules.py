@@ -300,10 +300,12 @@ def test_global_truth_table(action):
 # --------------------------------------------------------------------------- #
 # Every route declares its rule (openapi_extra=access(...) in main.py / OpenID.py)
 # --------------------------------------------------------------------------- #
-def test_every_route_declares_a_known_rule():
+def test_every_route_declares_a_known_rule(fastapi):
+    # Via the fastapi fixture: a valid config, and the startup added the TUS upload routes.
     import main
     from BO.AccessRules import ACCESS_EXTRA_KEY
 
+    main.app.openapi_schema = None  # A schema cached before the startup lacks the TUS routes
     schema = main.app.openapi()
     without, unknown = [], []
     for path, operations in schema["paths"].items():
