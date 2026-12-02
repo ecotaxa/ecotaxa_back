@@ -16,7 +16,7 @@ from DB.User import UserStatus
 from helpers.AppConfig import Config
 from helpers.DevMode import is_local_https_url
 from helpers.DynamicLogs import get_logger
-from BO.AccessRules import access
+from BO.AccessRules import access, Rules
 from helpers.fastApiUtils import issue_access_token
 from helpers.httpexception import (
     DETAIL_OPENID_NOT_CONFIGURED,
@@ -65,7 +65,7 @@ def init_openid():
     logger.info("OpenID provider registered.")
 
 
-@router.get("/login", operation_id="openid_login", openapi_extra=access("PUBLIC"))
+@router.get("/login", operation_id="openid_login", openapi_extra=access(Rules.PUBLIC))
 async def openid_login(request: Request):
     """
     Initiate OpenID connection flow.
@@ -189,7 +189,7 @@ def _email_is_verified(user_info: Dict) -> bool:
 @router.get(
     "/callback",
     operation_id="openid_callback",
-    openapi_extra=access("PUBLIC"),
+    openapi_extra=access(Rules.PUBLIC),
 )
 async def openid_callback(request: Request):
     """
@@ -285,7 +285,7 @@ async def openid_callback(request: Request):
     return response
 
 
-@router.get("/logout", operation_id="openid_logout", openapi_extra=access("PUBLIC"))
+@router.get("/logout", operation_id="openid_logout", openapi_extra=access(Rules.PUBLIC))
 async def openid_logout(request: Request):
     """
     Log out from OpenID and local session.

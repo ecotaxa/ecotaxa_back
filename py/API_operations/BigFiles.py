@@ -23,7 +23,7 @@ from FS.Uploads import (
     release_claim,
 )
 from FS.UserFilesDir import UserFilesDirectory
-from BO.AccessRules import access
+from BO.AccessRules import access, Rules
 from helpers.AppConfig import Config
 from helpers.CustomException import BaseAppException, UnprocessableEntityException
 from helpers.DynamicLogs import get_logger
@@ -381,5 +381,5 @@ def create_big_files_router():
     # Before include_router, which copies openapi_extra.
     for route in router.routes:
         if isinstance(route, APIRoute):
-            route.openapi_extra = {**(route.openapi_extra or {}), **access("LOGGED_IN")}
+            route.openapi_extra = {**(route.openapi_extra or {}), **access(Rules.LOGGED_IN)}
     return router
