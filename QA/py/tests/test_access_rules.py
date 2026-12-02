@@ -31,6 +31,8 @@ from BO.AccessRules import (
     NO_TOKEN,
     NOT_FOUND,
     RULES,
+    Rule,
+    Rules,
     USER,
     USERS_ADMIN,
     Res,
@@ -42,58 +44,58 @@ from BO.DataLicense import AccessLevelEnum
 
 # rule -> (probe group, measured row)
 MEASURED = {
-    "PUBLIC": ("G2", "anon ✓ · user ✓ · uadm ✓ · admin ✓"),
-    "LOGGED_IN": ("G1", "anon nt · user ✓ · uadm ✓ · admin ✓"),
-    "LOGGED_IN_OPT": ("G18", "anon ✗ · user ✓ · uadm ✓ · admin ✓"),
-    "APP_ADMIN": ("G13", "anon nt · user ✗ · uadm ✗ · admin ✓"),
-    "USERS_ADMIN": ("G16", "anon nt · user ✗ · uadm ✓ · admin ✓"),
-    "USERS_ADMIN_OPT": ("G17", "anon ✗ · user ✗ · uadm ✓ · admin ✓"),
-    "USERS_ADMIN_FILTER": ("G35", "anon nt · user filt · uadm ✓ · admin ✓"),
-    "JOB_OWNER": (
+    Rules.PUBLIC: ("G2", "anon ✓ · user ✓ · uadm ✓ · admin ✓"),
+    Rules.LOGGED_IN: ("G1", "anon nt · user ✓ · uadm ✓ · admin ✓"),
+    Rules.LOGGED_IN_OPT: ("G18", "anon ✗ · user ✓ · uadm ✓ · admin ✓"),
+    Rules.APP_ADMIN: ("G13", "anon nt · user ✗ · uadm ✗ · admin ✓"),
+    Rules.USERS_ADMIN: ("G16", "anon nt · user ✗ · uadm ✓ · admin ✓"),
+    Rules.USERS_ADMIN_OPT: ("G17", "anon ✗ · user ✗ · uadm ✓ · admin ✓"),
+    Rules.USERS_ADMIN_FILTER: ("G35", "anon nt · user filt · uadm ✓ · admin ✓"),
+    Rules.JOB_OWNER: (
         "G9",
         "anon nt · user:owner ✓ · user:other ✗ · uadm:owner ✓ · uadm:other ✗ · admin ✓",
     ),
-    "PROJECT_READ": (
+    Rules.PROJECT_READ: (
         "G6",
         "anon ✗✗✓ · user:none ✗✓✓ · user:View ✓ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗✓✓ · admin ✓",
     ),
-    "PROJECT_READ_LOGGED": (
+    Rules.PROJECT_READ_LOGGED: (
         "G26",
         "anon nt · user:none ✗✓✓ · user:View ✓ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗✓✓ · admin ✓",
     ),
-    "PROJECT_ANNOTATE": (
+    Rules.PROJECT_ANNOTATE: (
         "G5",
         "anon nt · user:none ✗ · user:View ✗ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗ · admin ✓",
     ),
-    "PROJECT_ANNOTATE_OPT": (
+    Rules.PROJECT_ANNOTATE_OPT: (
         "G33",
         "anon ✗ · user:none ✗ · user:View ✗ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗ · admin ✓",
     ),
-    "PROJECT_MANAGE": (
+    Rules.PROJECT_MANAGE: (
         "G8",
         "anon nt · user:none ✗ · user:View ✗ · user:Annotate ✗ · user:Manage ✓ · uadm:none ✗ · admin ✓",
     ),
-    "PROJECT_MANAGE_OPT": (
+    Rules.PROJECT_MANAGE_OPT: (
         "G37",
         "anon ✗ · user:none ✗ · user:View ✗ · user:Annotate ✗ · user:Manage ✓ · uadm:none ✗ · admin ✓",
     ),
-    "PROJECT_MANAGE_HIDE": (
+    Rules.PROJECT_MANAGE_HIDE: (
         "G21",
         "anon nt · user:none 404 · user:View 404 · user:Annotate 404 · user:Manage ✓ · uadm:none 404 · admin ✓",
     ),
-    "PROJECT_MANAGE_FILTER": (
+    Rules.PROJECT_MANAGE_FILTER: (
         "G22",
         "anon nt · user:none filt · user:View filt · user:Annotate filt · user:Manage ✓ · uadm:none filt · admin ✓",
     ),
-    "PROJECT_EXPORT": (
+    Rules.PROJECT_EXPORT: (
         "G10",
         "anon nt · user:none ✗✗✓ · user:View ✗✗✓ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗✗✓ · admin ✓",
     ),
     # email-token rules: the probed subjects only, the token callers are not probed yet
-    "LOGGED_IN_OR_REGISTRANT": ("G31", "anon ✗ · user ✓ · uadm ✓ · admin ✓"),
-    "USERS_ADMIN_OR_REGISTRANT": ("G17", "anon ✗ · user ✗ · uadm ✓ · admin ✓"),
-    "PASSWORD_RESET": ("-", "anon ✓ · user ✓ · uadm ✓ · admin ✓"),
-    "PROJECT_EXPORT_FULL": (
+    Rules.LOGGED_IN_OR_REGISTRANT: ("G31", "anon ✗ · user ✓ · uadm ✓ · admin ✓"),
+    Rules.USERS_ADMIN_OR_REGISTRANT: ("G17", "anon ✗ · user ✗ · uadm ✓ · admin ✓"),
+    Rules.PASSWORD_RESET: ("-", "anon ✓ · user ✓ · uadm ✓ · admin ✓"),
+    Rules.PROJECT_EXPORT_FULL: (
         "G12",
         "anon nt · user:none ✗✗✓ · user:View ✗✗✓ · user:Annotate ✗✗✓ · user:Manage ✓ · uadm:none ✗✗✓ · admin ✓",
     ),
@@ -112,9 +114,8 @@ def _parse(row: str) -> Dict[str, List[str]]:
     return out
 
 
-def _computed(name: str) -> Dict[str, List[str]]:
+def _computed(rul: Rule) -> Dict[str, List[str]]:
     """Same shape as _parse, from the catalog (one decision per access level)."""
-    rul = rule(name)
     out: Dict[str, List[str]] = {}
     for subject, relation, access in expand(rul):
         key = SHORT[subject] + ("" if relation == NO_RELATION else ":" + relation)
@@ -123,20 +124,20 @@ def _computed(name: str) -> Dict[str, List[str]]:
 
 
 def test_every_rule_is_measured():
-    assert set(MEASURED) == set(RULES)
+    assert set(MEASURED) == set(RULES.values())
 
 
-@pytest.mark.parametrize("name", sorted(MEASURED))
-def test_rule_matches_probe(name):
-    group, row = MEASURED[name]
+@pytest.mark.parametrize("rul", MEASURED, ids=lambda rul: rul.name)
+def test_rule_matches_probe(rul):
+    group, row = MEASURED[rul]
     measured = _parse(row)
-    computed = _computed(name)
+    computed = _computed(rul)
     assert set(computed) == set(measured), group
     for key, decisions in computed.items():
         want = measured[key]
         if len(want) == 1:  # same answer on every access level
             want = want * len(decisions)
-        assert decisions == want, (name, group, key)
+        assert decisions == want, (rul.name, group, key)
 
 
 def test_catalog_entries():
@@ -149,7 +150,7 @@ def test_catalog_entries():
 
 
 def test_multi_project_sets():
-    manage = rule("PROJECT_MANAGE")
+    manage = Rules.PROJECT_MANAGE
     cases = expand(manage, multi=True)
     # one project managed, one not: refused
     mixed = [c for c in cases if c[1] == MIXED]
@@ -161,21 +162,21 @@ def test_multi_project_sets():
     assert [c[1] for c in mixed_access] == ["PRIVATE:Manage+OPEN:none", "PRIVATE:Annotate+OPEN:none"]
     assert [expected(manage, *c) for c in mixed_access] == [DENY, DENY]
 
-    export = rule("PROJECT_EXPORT")
+    export = Rules.PROJECT_EXPORT
     mixed_access = [c for c in expand(export, multi=True) if c[2] == MIXED_ACCESS]
     assert [c[1] for c in mixed_access] == ["PRIVATE:Annotate+OPEN:none", "PRIVATE:View+OPEN:none"]
     # OPEN is exportable by anyone: only the PRIVATE privilege decides
     assert [expected(export, *c) for c in mixed_access] == [ALLOW, DENY]
 
-    read = rule("PROJECT_READ")
+    read = Rules.PROJECT_READ
     mixed_access = [c for c in expand(read, multi=True) if c[2] == MIXED_ACCESS]
     assert [c[1] for c in mixed_access] == ["PRIVATE:View+OPEN:none", "PRIVATE:none+OPEN:none"]
     assert [expected(read, *c) for c in mixed_access] == [ALLOW, DENY]
 
 
 def test_multi_only_for_projects():
-    for name in ("PUBLIC", "LOGGED_IN", "JOB_OWNER", "USERS_ADMIN"):
-        assert expand(rule(name), multi=True) == expand(rule(name))
+    for rul in (Rules.PUBLIC, Rules.LOGGED_IN, Rules.JOB_OWNER, Rules.USERS_ADMIN):
+        assert expand(rul, multi=True) == expand(rul)
 
 
 @pytest.mark.parametrize(

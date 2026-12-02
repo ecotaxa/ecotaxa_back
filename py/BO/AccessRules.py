@@ -112,72 +112,84 @@ Case = Tuple[str, str, str]  # (subject, relation, access)
 # The catalog
 # --------------------------------------------------------------------------- #
 _R, _T, _F = Res, Token, Refusal
-_CATALOG = (
-    Rule("PUBLIC", None, _R.NONE, _T.OPTIONAL, _F.DENY,
-         "Anyone, including anonymous callers."),
-    Rule("LOGGED_IN", None, _R.GLOBAL, _T.REQUIRED, _F.DENY,
-         "Any active user."),
-    Rule("LOGGED_IN_OPT", None, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
-         "Any active user; the route accepts no token but the check refuses anonymous callers."),
-    Rule("APP_ADMIN", ACT_ADMINISTRATE_APP, _R.GLOBAL, _T.REQUIRED, _F.DENY,
-         "Application administrators only."),
-    Rule("USERS_ADMIN", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.REQUIRED, _F.DENY,
-         "Users administrators (and application administrators)."),
-    Rule("USERS_ADMIN_OPT", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
-         "Users administrators; the route accepts no token but the check refuses anonymous callers."),
-    Rule("USERS_ADMIN_FILTER", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.REQUIRED, _F.FILTER,
-         "Users administrators see everything, other users a filtered answer."),
-    Rule("JOB_OWNER", None, _R.JOB, _T.REQUIRED, _F.DENY,
-         "The owner of the job (and application administrators)."),
-    Rule("PROJECT_READ", ACT_READ, _R.PROJECT, _T.OPTIONAL, _F.DENY,
-         "Read a project: members if PRIVATE, any user if PUBLIC, anyone if OPEN."),
-    Rule("PROJECT_READ_LOGGED", ACT_READ, _R.PROJECT, _T.REQUIRED, _F.DENY,
-         "Read a project, logged-in callers only: members if PRIVATE, any user otherwise."),
-    Rule("PROJECT_ANNOTATE", ACT_ANNOTATE, _R.PROJECT, _T.REQUIRED, _F.DENY,
-         "Annotate or Manage privilege on the project."),
-    Rule("PROJECT_ANNOTATE_OPT", ACT_ANNOTATE, _R.PROJECT, _T.OPTIONAL, _F.DENY,
-         "Annotate or Manage privilege; the route accepts no token but the check refuses anonymous callers."),
-    Rule("PROJECT_MANAGE", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.DENY,
-         "Manage privilege on the project."),
-    Rule("PROJECT_MANAGE_OPT", ACT_ADMINISTRATE, _R.PROJECT, _T.OPTIONAL, _F.DENY,
-         "Manage privilege; the route accepts no token but the check refuses anonymous callers."),
-    Rule("PROJECT_MANAGE_HIDE", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.HIDE,
-         "Manage privilege on the project; others get 404."),
-    Rule("PROJECT_MANAGE_FILTER", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.FILTER,
-         "Only the projects the caller manages are returned."),
-    Rule("PROJECT_EXPORT", ACT_EXPORT, _R.PROJECT, _T.REQUIRED, _F.DENY,
-         "Export without images: Annotate privilege, or any user if the project is OPEN."),
-    Rule("PROJECT_EXPORT_FULL", ACT_EXPORT_FULL, _R.PROJECT, _T.REQUIRED, _F.DENY,
-         "Export with images / backup: Manage privilege, or any user if the project is OPEN."),
+# fmt: off
+class Rules:
+    """The catalog. A route declares its rule with ``access(Rules.PROJECT_READ)``:
+    a symbol, so the IDE finds the definition and every usage."""
+
+    PUBLIC = Rule("PUBLIC", None, _R.NONE, _T.OPTIONAL, _F.DENY,
+        "Anyone, including anonymous callers.")
+    LOGGED_IN = Rule("LOGGED_IN", None, _R.GLOBAL, _T.REQUIRED, _F.DENY,
+        "Any active user.")
+    LOGGED_IN_OPT = Rule("LOGGED_IN_OPT", None, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
+        "Any active user; the route accepts no token but the check refuses anonymous callers.")
+    APP_ADMIN = Rule("APP_ADMIN", ACT_ADMINISTRATE_APP, _R.GLOBAL, _T.REQUIRED, _F.DENY,
+        "Application administrators only.")
+    USERS_ADMIN = Rule("USERS_ADMIN", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.REQUIRED, _F.DENY,
+        "Users administrators (and application administrators).")
+    USERS_ADMIN_OPT = Rule("USERS_ADMIN_OPT", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
+        "Users administrators; the route accepts no token but the check refuses anonymous callers.")
+    USERS_ADMIN_FILTER = Rule("USERS_ADMIN_FILTER", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.REQUIRED, _F.FILTER,
+        "Users administrators see everything, other users a filtered answer.")
+    JOB_OWNER = Rule("JOB_OWNER", None, _R.JOB, _T.REQUIRED, _F.DENY,
+        "The owner of the job (and application administrators).")
+    PROJECT_READ = Rule("PROJECT_READ", ACT_READ, _R.PROJECT, _T.OPTIONAL, _F.DENY,
+        "Read a project: members if PRIVATE, any user if PUBLIC, anyone if OPEN.")
+    PROJECT_READ_LOGGED = Rule("PROJECT_READ_LOGGED", ACT_READ, _R.PROJECT, _T.REQUIRED, _F.DENY,
+        "Read a project, logged-in callers only: members if PRIVATE, any user otherwise.")
+    PROJECT_ANNOTATE = Rule("PROJECT_ANNOTATE", ACT_ANNOTATE, _R.PROJECT, _T.REQUIRED, _F.DENY,
+        "Annotate or Manage privilege on the project.")
+    PROJECT_ANNOTATE_OPT = Rule("PROJECT_ANNOTATE_OPT", ACT_ANNOTATE, _R.PROJECT, _T.OPTIONAL, _F.DENY,
+        "Annotate or Manage privilege; the route accepts no token but the check refuses anonymous callers.")
+    PROJECT_MANAGE = Rule("PROJECT_MANAGE", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.DENY,
+        "Manage privilege on the project.")
+    PROJECT_MANAGE_OPT = Rule("PROJECT_MANAGE_OPT", ACT_ADMINISTRATE, _R.PROJECT, _T.OPTIONAL, _F.DENY,
+        "Manage privilege; the route accepts no token but the check refuses anonymous callers.")
+    PROJECT_MANAGE_HIDE = Rule("PROJECT_MANAGE_HIDE", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.HIDE,
+        "Manage privilege on the project; others get 404.")
+    PROJECT_MANAGE_FILTER = Rule("PROJECT_MANAGE_FILTER", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.FILTER,
+        "Only the projects the caller manages are returned.")
+    PROJECT_EXPORT = Rule("PROJECT_EXPORT", ACT_EXPORT, _R.PROJECT, _T.REQUIRED, _F.DENY,
+        "Export without images: Annotate privilege, or any user if the project is OPEN.")
+    PROJECT_EXPORT_FULL = Rule("PROJECT_EXPORT_FULL", ACT_EXPORT_FULL, _R.PROJECT, _T.REQUIRED, _F.DENY,
+        "Export with images / backup: Manage privilege, or any user if the project is OPEN.")
     # Callers with an email token instead of an account (EMAIL_TOKEN_SUBJECTS_PLAN.md)
-    Rule("LOGGED_IN_OR_REGISTRANT", None, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
-         "Any active user, or a caller with a valid registration token.", "registration"),
-    Rule("USERS_ADMIN_OR_REGISTRANT", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
-         "Users administrators, or a caller with a valid registration token (own account).", "registration"),
-    Rule("PASSWORD_RESET", None, _R.NONE, _T.OPTIONAL, _F.DENY,
-         "Anyone asks for a reset (captcha), a caller with a valid reset token sets the password; "
-         "logged-in callers get 422.", "reset"),
-)  # fmt: skip
+    LOGGED_IN_OR_REGISTRANT = Rule("LOGGED_IN_OR_REGISTRANT", None, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
+        "Any active user, or a caller with a valid registration token.", "registration")
+    USERS_ADMIN_OR_REGISTRANT = Rule("USERS_ADMIN_OR_REGISTRANT", ACT_ADMINISTRATE_USERS, _R.GLOBAL, _T.OPTIONAL, _F.DENY,
+        "Users administrators, or a caller with a valid registration token (own account).", "registration")
+    PASSWORD_RESET = Rule("PASSWORD_RESET", None, _R.NONE, _T.OPTIONAL, _F.DENY,
+        "Anyone asks for a reset (captcha), a caller with a valid reset token sets the password; "
+        "logged-in callers get 422.", "reset")
+# fmt: on
+
+
+_CATALOG: Tuple[Rule, ...] = tuple(v for v in vars(Rules).values() if isinstance(v, Rule))
+for _attr, _rule in vars(Rules).items():
+    if isinstance(_rule, Rule):
+        assert _attr == _rule.name, "Rules.%s is named %s" % (_attr, _rule.name)
 
 RULES: Dict[str, Rule] = {r.name: r for r in _CATALOG}
 
 
 def rule(name: str) -> Rule:
-    """The rule named ``name``. ``KeyError`` if there is none."""
+    """The rule named ``name``, for names read from data (OpenAPI ``x-access-rule``, TSV).
+    Code uses ``Rules.NAME``. ``KeyError`` if there is none."""
     return RULES[name]
 
 
 ACCESS_EXTRA_KEY = "x-access-rule"
 
 
-def access(rule_names: Union[str, Dict[str, str]]) -> Dict[str, Any]:
-    """The ``openapi_extra`` of a route declaring its rule: one rule name, or a rule name
-    per variant (e.g. ``{"with images": "PROJECT_EXPORT_FULL", ...}``). An unknown name
-    fails at import, so a typo can't reach production."""
-    names = [rule_names] if isinstance(rule_names, str) else list(rule_names.values())
-    for a_name in names:
-        rule(a_name)
-    return {ACCESS_EXTRA_KEY: rule_names}
+def access(rules: Union[Rule, Dict[str, Rule]]) -> Dict[str, Any]:
+    """The ``openapi_extra`` of a route declaring its rule: one rule, or a rule per
+    variant (e.g. ``{"with images": Rules.PROJECT_EXPORT_FULL, ...}``). The OpenAPI
+    ``x-access-rule`` gets the rule names."""
+    if isinstance(rules, Rule):
+        return {ACCESS_EXTRA_KEY: rules.name}
+    for a_rule in rules.values():
+        assert isinstance(a_rule, Rule), "access() takes Rules.X, not %r" % (a_rule,)
+    return {ACCESS_EXTRA_KEY: {variant: a_rule.name for variant, a_rule in rules.items()}}
 
 
 # --------------------------------------------------------------------------- #
