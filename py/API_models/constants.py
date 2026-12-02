@@ -13,6 +13,7 @@ from BO.User import (
     SHORT_TOKEN_AGE,
     PROFILE_TOKEN_AGE,
 )
+from BO.Project import TITLE_REGEXP, TITLE_REGEXP_DESCRIPTION
 from DB.TaxoRecast import RecastOperation
 from DB.User import UserStatus
 from DB.User import UserType, PeopleOrganizationDirectory
@@ -111,6 +112,11 @@ class Constants(BaseModel):
         title="Password regexp",
         description=USER_PWD_REGEXP_DESCRIPTION,
         default=USER_PWD_REGEXP,
+    )
+    title_regexp: str = Field(
+        title="Title regexp",
+        description="Project and collection title: " + TITLE_REGEXP_DESCRIPTION,
+        default=TITLE_REGEXP,
     )
     email_verification: bool = Field(
         title="Account email verification",

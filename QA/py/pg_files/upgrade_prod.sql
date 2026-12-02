@@ -4074,6 +4074,24 @@ UPDATE alembic_version SET version_num='4294333140d4' WHERE alembic_version.vers
 
 COMMIT;
 
+BEGIN;
+
+-- Running upgrade 4294333140d4 -> 6931948c8071
+
+UPDATE collection c
+SET title = btrim(replace(c.title, chr(9), ' '), ' ')
+WHERE (position(chr(9) IN c.title) > 0
+       OR c.title LIKE ' %'
+       OR c.title LIKE '% ')
+  AND NOT EXISTS (SELECT 1
+                  FROM collection o
+                  WHERE o.id <> c.id
+                    AND o.title = btrim(replace(c.title, chr(9), ' '), ' '));
+
+UPDATE alembic_version SET version_num='6931948c8071' WHERE alembic_version.version_num = '4294333140d4';
+
+COMMIT;
+
 ------- Leave on tail
 
 ALTER TABLE alembic_version REPLICA IDENTITY FULL;

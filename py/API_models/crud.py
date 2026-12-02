@@ -4,6 +4,7 @@
 #
 #  Models used in CRUD API_operations.
 #
+import re
 from typing import Any, Dict, List, Optional, Union
 
 from API_models.constants import FORMULAE
@@ -11,7 +12,7 @@ from BO.Collection import CollectionIDT
 from BO.ColumnUpdate import ColUpdate
 from BO.DataLicense import AccessLevelEnum, LicenseEnum
 from BO.Job import DBJobStateEnum
-from BO.Project import ProjectBO, ProjectUserStats
+from BO.Project import ProjectBO, ProjectUserStats, TITLE_REGEXP
 from BO.ProjectSet import ProjectSetColumnStats
 from BO.Sample import SampleTaxoStats
 from DB.Acquisition import Acquisition
@@ -491,12 +492,13 @@ class _AddedToProject(BaseModel):
     # owner: UserModel = Field(title="Owner of this project")
 
 
-def _validate_project_title(v: Optional[str]) -> Optional[str]:
-    if v is not None and ("\t" in v or v.startswith(" ") or v.endswith(" ")):
+def _validate_title(v: Optional[str], what: str = "Project") -> Optional[str]:
+    if v is not None and re.fullmatch(TITLE_REGEXP, v) is None:
         raise ValueError(
-            "Project title must not contain tabs or leading/trailing spaces."
+            "%s title must not contain tabs or leading/trailing spaces." % what
         )
     return v
+
 
 
 class ProjectModel(_AddedToProject, _ProjectModelFromDB):
@@ -518,7 +520,7 @@ class ProjectModel(_AddedToProject, _ProjectModelFromDB):
     @field_validator("title")
     @classmethod
     def validate_title(cls, v: str) -> str:
-        ret = _validate_project_title(v)
+        ret = _validate_title(v, "Project")
         assert ret is not None
         return ret
 
@@ -616,7 +618,7 @@ class ProjectReq(BaseModel):
     @field_validator("title")
     @classmethod
     def validate_title(cls, v: Optional[str]) -> Optional[str]:
-        return _validate_project_title(v)
+        return _validate_title(v, "Project")
 
     @field_validator("formulae")
     @classmethod
@@ -933,7 +935,7 @@ class CreateProjectReq(BaseModel):
     @field_validator("title")
     @classmethod
     def validate_title(cls, v: str) -> str:
-        ret = _validate_project_title(v)
+        ret = _validate_title(v, "Project")
         assert ret is not None
         return ret
 
@@ -1040,6 +1042,13 @@ class CreateCollectionReq(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={"title": "Create collection request Model"}
     )
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        ret = _validate_title(v, "Collection")
+        assert ret is not None
+        return ret
 
 
 class _AddedToCollection(BaseModel):
@@ -1226,6 +1235,11 @@ class CollectionReq(BaseModel):
             "exclude_unset": True,
         }
     )
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_title(v, "Collection")
 
 
 class _Job2Model(DescriptiveModel):

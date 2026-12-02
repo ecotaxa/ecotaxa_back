@@ -95,6 +95,11 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+# Project & collection titles: no TAB anywhere, no leading/trailing space.
+# Shared with clients via /constants, usable as-is as an HTML input pattern.
+TITLE_REGEXP = r"^(?:[^\t ](?:[^\t]*[^\t ])?)?$"
+TITLE_REGEXP_DESCRIPTION = "No tab, no leading or trailing space."
+
 ChangeTypeT = Dict[int, Dict[str, int]]
 
 RestrictedStatus: Final = {

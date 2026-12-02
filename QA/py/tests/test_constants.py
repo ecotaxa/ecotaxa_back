@@ -53,6 +53,7 @@ def test_used_constants(fastapi):
         data["password_regexp"]
         == r"^(?:(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[!@#?%^&+*\-])).{8,64}$"
     )
+    assert data["title_regexp"] == r"^(?:[^\t ](?:[^\t]*[^\t ])?)?$"
     assert data["access"] == {"PUBLIC": "1", "OPEN": "2", "PRIVATE": "0"}
     assert data["people_organization_directories"] == {
         "edmo": "https://edmo.seadatanet.org/",

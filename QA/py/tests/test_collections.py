@@ -448,3 +448,50 @@ def test_collection_patch_like_gui(fastapi):
     assert rsp.json()["detail"] == (
         "The short title 'coll-b' is already used by another collection"
     )
+
+
+BAD_TITLES = (" Leading space", "Trailing space ", "Tab\there", "\tLeading tab", "Trailing tab\t")
+TITLE_ERROR = "Collection title must not contain tabs or leading/trailing spaces."
+
+
+def test_collection_create_invalid_title(fastapi):
+    prj_id = do_test_import(fastapi, "Coll bad title create prj", instrument="Other scanner")
+    for bad_title in BAD_TITLES:
+        rsp = fastapi.post(
+            COLLECTION_CREATE_URL,
+            headers=ADMIN_AUTH,
+            json={"title": bad_title, "project_ids": [prj_id]},
+        )
+        assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, rsp.text
+        assert TITLE_ERROR in rsp.text
+
+
+def test_collection_update_invalid_title(fastapi):
+    prj_id = do_test_import(fastapi, "Coll bad title update prj", instrument="Other scanner")
+    rsp = fastapi.post(
+        COLLECTION_CREATE_URL,
+        headers=ADMIN_AUTH,
+        json={"title": "Coll bad title update", "project_ids": [prj_id]},
+    )
+    assert rsp.status_code == status.HTTP_200_OK
+    coll_id = rsp.json()
+    for bad_title in BAD_TITLES:
+        rsp = _gui_patch(fastapi, coll_id, title=bad_title)
+        assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, rsp.text
+        assert TITLE_ERROR in rsp.text
+        the_coll = fastapi.get(
+            COLLECTION_QUERY_URL.format(collection_id=coll_id), headers=ADMIN_AUTH
+        ).json()
+        the_coll["title"] = bad_title
+        rsp = fastapi.put(
+            COLLECTION_UPDATE_URL.format(collection_id=coll_id),
+            headers=ADMIN_AUTH,
+            json=the_coll,
+        )
+        assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, rsp.text
+        assert TITLE_ERROR in rsp.text
+    # A valid title still goes through
+    rsp = _gui_patch(fastapi, coll_id, title="Coll bad title update ok")
+    assert rsp.status_code == status.HTTP_200_OK, rsp.text
+    rsp = fastapi.delete(COLLECTION_DELETE_URL.format(collection_id=coll_id), headers=ADMIN_AUTH)
+    assert rsp.status_code == status.HTTP_200_OK
