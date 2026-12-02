@@ -190,14 +190,24 @@ class JobCRUDService(Service):
                 ):
                     last_pid = int(match.group(1))
 
+        kill_exc: Optional[Exception] = None
         if last_pid is not None:
             try:
                 os.kill(last_pid, signal.SIGTERM)
                 # Wait a bit for the process to exit
                 time.sleep(0.5)
-            except ProcessLookupError:
-                pass
+            except Exception as e:
+                kill_exc = e
 
         # Log who killed the process
         with open(log_path, "a") as f:
-            f.write(f"\nProcess killed by user {current_user_id}\n")
+            if last_pid is None:
+                f.write(
+                    f"\nProcess kill by user {current_user_id} failed: PID not found in log\n"
+                )
+            elif kill_exc is not None:
+                f.write(
+                    f"\nProcess kill by user {current_user_id} failed for PID {last_pid}: {kill_exc!r}\n"
+                )
+            else:
+                f.write(f"\nProcess killed by user {current_user_id}\n")
