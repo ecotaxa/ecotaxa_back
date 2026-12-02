@@ -217,6 +217,7 @@ from BO.AccessControl import (  # noqa: E402
     ACT_CREATE_PROJECT,
     ACT_CREATE_TAXON,
     ACT_READ,
+    GLOBAL_MATRIX,
     decide_global,
 )
 
@@ -257,11 +258,12 @@ PROJECT_TRUTH = {
 }  # fmt: skip
 
 
-def _subject_facts(subject: str, global_actions=()) -> SubjectFacts:
+def _subject_facts(subject: str) -> SubjectFacts:
     _, _, privilege = subject.partition(":")
     return SubjectFacts(
         project_privileges=frozenset([privilege] if privilege not in ("", "none") else []),
-        global_actions=frozenset(int(a) for a in global_actions),
+        # for global actions, "user:Manage" manages a project (CREATE_TAXON)
+        manages_a_project=privilege == "Manage",
         **_SUBJECT_FACTS[subject],
     )
 
@@ -284,18 +286,37 @@ def test_project_truth_table_covers_the_catalog():
     assert used <= set(PROJECT_TRUTH)
 
 
-# global actions: allowed when held (RightsBO.get_allowed_actions), never for anonymous
-# or inactive callers, always for application administrators
-@pytest.mark.parametrize(
-    "action",
-    [ACT_CREATE_PROJECT, ACT_CREATE_TAXON, ACT_ADMINISTRATE_APP, ACT_ADMINISTRATE_USERS],
-)
+# action -> subject -> allowed (1) or refused (0), for global actions. Same answers as
+# RightsBO.get_allowed_actions, written independently (GLOBAL_MATRIX).
+GLOBAL_TRUTH = {
+    ACT_CREATE_PROJECT: {
+        "anon": 0, "inactive": 0, "user:none": 1, "user:View": 1,
+        "user:Annotate": 1, "user:Manage": 1, "uadm:none": 1, "admin": 1,
+    },
+    ACT_CREATE_TAXON: {
+        "anon": 0, "inactive": 0, "user:none": 0, "user:View": 0,
+        "user:Annotate": 0, "user:Manage": 1, "uadm:none": 0, "admin": 1,
+    },
+    ACT_ADMINISTRATE_USERS: {
+        "anon": 0, "inactive": 0, "user:none": 0, "user:View": 0,
+        "user:Annotate": 0, "user:Manage": 0, "uadm:none": 1, "admin": 1,
+    },
+    ACT_ADMINISTRATE_APP: {
+        "anon": 0, "inactive": 0, "user:none": 0, "user:View": 0,
+        "user:Annotate": 0, "user:Manage": 0, "uadm:none": 0, "admin": 1,
+    },
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("action", sorted(GLOBAL_TRUTH))
 def test_global_truth_table(action):
-    assert decide_global(_subject_facts("user:none", [action]), action)
-    assert not decide_global(_subject_facts("user:none", []), action)
-    assert decide_global(_subject_facts("admin", []), action)
-    assert not decide_global(_subject_facts("anon", [action]), action)
-    assert not decide_global(_subject_facts("inactive", [action]), action)
+    assert set(GLOBAL_TRUTH[action]) == set(_SUBJECT_FACTS)
+    for subject, want in GLOBAL_TRUTH[action].items():
+        assert decide_global(_subject_facts(subject), action) == bool(want), (action, subject)
+
+
+def test_global_matrix_covers_every_global_action():
+    assert set(GLOBAL_MATRIX) == set(GLOBAL_TRUTH)
 
 
 # --------------------------------------------------------------------------- #

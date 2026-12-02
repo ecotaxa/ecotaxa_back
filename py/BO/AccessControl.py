@@ -24,8 +24,9 @@ This module is the proposed replacement:
   session.
 
 It is not used to decide anything yet: ``BO.AccessShadow`` asks it alongside the
-``RightsBO`` checks and logs the disagreements (shadow mode). The action codes are
-the ``BO.Rights.Action`` members.
+``RightsBO`` checks and logs the disagreements (shadow mode). :class:`Action` is
+defined here, ``BO.Rights`` re-exports it. Nothing here calls ``RightsBO``: the shadow
+compares two independent implementations, global actions included.
 
 Canonical access-level semantics (from DB migration ``78b24e7ba52b``):
 
@@ -47,7 +48,6 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tup
 
 from BO.DataLicense import AccessLevelEnum
 from BO.ProjectPrivilege import ProjectPrivilegeBO
-from BO.Rights import Action, RightsBO
 from DB.Project import Project, ProjectIDT
 from DB.User import Role, User, UserStatus
 from DB.helpers.ORM import Session, any_, select
@@ -60,9 +60,24 @@ NOT_FOUND = "Not found"
 
 
 # --------------------------------------------------------------------------- #
-# Action codes -- the BO.Rights.Action members, under short names
+# Actions
 # --------------------------------------------------------------------------- #
-# A caller may pass either a BO.Rights.Action member or its int value.
+class Action(IntEnum):
+    # Global actions
+    CREATE_PROJECT = 1
+    ADMINISTRATE_APP = 2
+    ADMINISTRATE_USERS = 3
+    CREATE_TAXON = 4
+    # Actions on project, by increasing value
+    READ = 10
+    ANNOTATE = 11  # Write of only certain fields
+    ADMINISTRATE = 12  # Read/write/delete
+    # Export data _out_ of EcoTaxa: without images, then with images / backup
+    EXPORT = 13
+    EXPORT_FULL = 14
+
+
+# Short names. A caller may pass either an Action member or its int value.
 ACT_CREATE_PROJECT = Action.CREATE_PROJECT
 ACT_ADMINISTRATE_APP = Action.ADMINISTRATE_APP
 ACT_ADMINISTRATE_USERS = Action.ADMINISTRATE_USERS
@@ -135,6 +150,25 @@ ACCESS_MATRIX: Dict[Tuple[Optional[str], int], Requirement] = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# Global (non-project) actions -- what a logged-in, active subject needs.
+# Application administrators may do everything.
+# --------------------------------------------------------------------------- #
+class GlobalRequirement(IntEnum):
+    ANY_ACTIVE_USER = 1
+    USERS_ADMIN = 2  # the users administrator role
+    MANAGES_A_PROJECT = 3  # a Manage privilege on at least one project
+    APP_ADMIN = 4  # the application administrator role
+
+
+GLOBAL_MATRIX: Dict[int, GlobalRequirement] = {
+    ACT_CREATE_PROJECT: GlobalRequirement.ANY_ACTIVE_USER,
+    ACT_ADMINISTRATE_USERS: GlobalRequirement.USERS_ADMIN,
+    ACT_CREATE_TAXON: GlobalRequirement.MANAGES_A_PROJECT,
+    ACT_ADMINISTRATE_APP: GlobalRequirement.APP_ADMIN,
+}
+
+
 def required_for(access: str, action: ActionT) -> Requirement:
     """The :class:`Requirement` for doing ``action`` on a project at ``access``."""
     code = _code(action)
@@ -167,8 +201,8 @@ class SubjectFacts:
     is_users_admin: bool
     # privileges held on THE project under consideration (empty for other kinds)
     project_privileges: FrozenSet[str] = field(default_factory=frozenset)
-    # Action codes returned by RightsBO.get_allowed_actions (global scope)
-    global_actions: FrozenSet[int] = field(default_factory=frozenset)
+    # a Manage privilege on at least one project (global scope: CREATE_TAXON)
+    manages_a_project: bool = False
 
 
 def decide_project(facts: SubjectFacts, access: str, action: ActionT) -> bool:
@@ -191,7 +225,14 @@ def decide_global(facts: SubjectFacts, action: ActionT) -> bool:
         return False
     if facts.is_app_admin:
         return True
-    return _code(action) in facts.global_actions
+    req = GLOBAL_MATRIX[_code(action)]
+    if req == GlobalRequirement.ANY_ACTIVE_USER:
+        return True
+    if req == GlobalRequirement.USERS_ADMIN:
+        return facts.is_users_admin
+    if req == GlobalRequirement.MANAGES_A_PROJECT:
+        return facts.manages_a_project
+    return False  # APP_ADMIN, handled above
 
 
 # --------------------------------------------------------------------------- #
@@ -221,7 +262,7 @@ class Subject:
         self,
         session: Session,
         project_privileges: Iterable[str] = (),
-        global_actions: Iterable[int] = (),
+        manages_a_project: bool = False,
     ) -> SubjectFacts:
         usr = self.user(session)
         return SubjectFacts(
@@ -230,7 +271,7 @@ class Subject:
             is_app_admin=usr is not None and usr.has_role(Role.APP_ADMINISTRATOR),
             is_users_admin=usr is not None and usr.has_role(Role.USERS_ADMINISTRATOR),
             project_privileges=frozenset(project_privileges),
-            global_actions=frozenset(int(a) for a in global_actions),
+            manages_a_project=manages_a_project,
         )
 
 
@@ -441,8 +482,11 @@ class AccessControl:
         usr = subject.user(self.session)
         if usr is None:
             return Decision(False, reason=NOT_AUTHORIZED)
-        allowed_actions = [int(a) for a in RightsBO.get_allowed_actions(usr)]
-        facts = subject.facts(self.session, global_actions=allowed_actions)
+        manages = any(
+            a_priv.privilege == ProjectPrivilegeBO.MANAGE
+            for a_priv in usr.privs_on_projects
+        )
+        facts = subject.facts(self.session, manages_a_project=manages)
         allowed = decide_global(facts, action)
         return Decision(allowed=allowed, user=usr, reason="" if allowed else NOT_AUTHORIZED)
 

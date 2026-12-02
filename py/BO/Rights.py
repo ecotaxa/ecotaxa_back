@@ -2,9 +2,9 @@
 # This file is part of Ecotaxa, see license.md in the application root directory for license informations.
 # Copyright (C) 2015-2020  Picheral, Colin, Irisson (UPMC-CNRS)
 #
-from enum import IntEnum
 from typing import Optional, Tuple, List, Dict, Set
 
+from BO.AccessControl import Action
 from BO.DataLicense import AccessLevelEnum
 from DB.Project import Project
 from DB.ProjectPrivilege import ProjectPrivilege
@@ -13,22 +13,6 @@ from DB.helpers.ORM import Session, any_, select
 from .AccessShadow import shadow_check
 from .Preferences import Preferences
 from .ProjectPrivilege import ProjectPrivilegeBO
-
-
-class Action(IntEnum):
-    # Global actions
-    CREATE_PROJECT = 1
-    ADMINISTRATE_APP = 2
-    ADMINISTRATE_USERS = 3
-    CREATE_TAXON = 4
-    # Actions on project, by increasing value
-    READ = 10
-    ANNOTATE = 11  # Write of only certain fields
-    ADMINISTRATE = 12  # Read/write/delete
-    # Export data _out_ of EcoTaxa, decided by BO.AccessControl: without images,
-    # then with images / backup
-    EXPORT = 13
-    EXPORT_FULL = 14
 
 
 ACTION_TO_PRIV = {Action.ADMINISTRATE: ProjectPrivilegeBO.MANAGE}

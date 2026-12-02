@@ -33,6 +33,7 @@ from BO.AccessControl import (
     ACT_READ,
     Requirement,
     SubjectFacts,
+    decide_global,
     decide_project,
     required_for,
 )
@@ -240,9 +241,7 @@ def _allowed(rule_: Rule, subject: str, relation: str, access: str) -> bool:
     # Res.GLOBAL
     if rule_.action is None:
         return True
-    if rule_.action == ACT_ADMINISTRATE_USERS:
-        return subject == USERS_ADMIN
-    return False  # ACT_ADMINISTRATE_APP, only APP_ADMIN (above)
+    return decide_global(_facts(subject, NO_PRIV), rule_.action)
 
 
 def expected(rule_: Rule, subject: str, relation: str, access: str) -> str:
