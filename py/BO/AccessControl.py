@@ -42,7 +42,7 @@ OPEN         listed; readable by anyone including anonymous callers, and
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
@@ -50,7 +50,8 @@ from BO.DataLicense import AccessLevelEnum
 from BO.ProjectPrivilege import ProjectPrivilegeBO
 from DB.Project import Project, ProjectIDT
 from DB.User import Role, User, UserStatus
-from DB.helpers.ORM import Session, any_, select
+from DB.ProjectPrivilege import ProjectPrivilege
+from DB.helpers.ORM import Session, any_, inspect, select
 
 # Sentinel assertion messages -- identical to BO.Rights so, once this module is
 # wired in, the HTTP mapping (RightsThrower -> 403/404) and the tests that assert
@@ -443,29 +444,35 @@ class AccessControl:
         usr = subject.user(self.session)
         # A constant number of queries whatever the size of the set (e.g. the global map).
         # A single project comes from the session's identity map when already loaded.
-        projects: Dict[ProjectIDT, Project] = {}
+        # Several projects: only their access level is read, not full rows, and
+        # Decision.project stays None.
+        project: Optional[Project] = None
+        accesses: Dict[ProjectIDT, str]
         if len(prj_ids) == 1:
-            one = self.session.get(Project, prj_ids[0])
-            if one is not None:
-                projects[one.projid] = one
+            project = self.session.get(Project, prj_ids[0])
+            accesses = {} if project is None else {project.projid: project.access}
         else:
-            projects = {
-                prj.projid: prj
-                for prj in self.session.scalars(
-                    select(Project).where(Project.projid == any_(prj_ids))
+            accesses = {
+                projid: access
+                for projid, access in self.session.execute(
+                    select(Project.projid, Project.access).where(
+                        Project.projid == any_(prj_ids)
+                    )
                 )
             }
+        # An application administrator may do everything: no need for the privileges
         privs_by_prj: Dict[ProjectIDT, Set[str]] = {}
-        for a_priv in usr.privs_on_projects if usr is not None else ():
-            privs_by_prj.setdefault(a_priv.projid, set()).add(a_priv.privilege)
+        if usr is not None and not subject.facts(self.session).is_app_admin:
+            for a_priv in usr.privs_on_projects:
+                privs_by_prj.setdefault(a_priv.projid, set()).add(a_priv.privilege)
         last: Decision = Decision(False, reason=NOT_FOUND)
         for prj_id in prj_ids:
-            project: Optional[Project] = projects.get(prj_id)
-            if project is None:
+            access = accesses.get(prj_id)
+            if access is None:
                 return Decision(False, user=usr, project=None, reason=NOT_FOUND)
             privs = privs_by_prj.get(prj_id, set())
             facts = subject.facts(self.session, project_privileges=privs)
-            allowed = decide_project(facts, project.access, action)
+            allowed = decide_project(facts, access, action)
             last = Decision(
                 allowed=allowed,
                 user=usr,
@@ -482,13 +489,32 @@ class AccessControl:
         usr = subject.user(self.session)
         if usr is None:
             return Decision(False, reason=NOT_AUTHORIZED)
-        manages = any(
-            a_priv.privilege == ProjectPrivilegeBO.MANAGE
-            for a_priv in usr.privs_on_projects
-        )
-        facts = subject.facts(self.session, manages_a_project=manages)
+        facts = subject.facts(self.session)
+        if not facts.is_app_admin:
+            # Only the facts that the action's requirement needs are looked up
+            req = GLOBAL_MATRIX.get(_code(action))
+            if req == GlobalRequirement.MANAGES_A_PROJECT:
+                facts = replace(facts, manages_a_project=self._manages_a_project(usr))
         allowed = decide_global(facts, action)
         return Decision(allowed=allowed, user=usr, reason="" if allowed else NOT_AUTHORIZED)
+
+    def _manages_a_project(self, usr: User) -> bool:
+        """A Manage privilege on at least one project. From the privileges when already
+        loaded, otherwise with a one-row query instead of loading all of them."""
+        if "privs_on_projects" not in inspect(usr).unloaded:
+            return any(
+                a_priv.privilege == ProjectPrivilegeBO.MANAGE
+                for a_priv in usr.privs_on_projects
+            )
+        qry = (
+            select(ProjectPrivilege.projid)
+            .where(
+                ProjectPrivilege.member == usr.id,
+                ProjectPrivilege.privilege == ProjectPrivilegeBO.MANAGE,
+            )
+            .limit(1)
+        )
+        return self.session.scalars(qry).first() is not None
 
     # -- own user record / users-admin -------------------------------
     def _decide_user_record(self, subject: Subject, resource: Resource) -> Decision:
