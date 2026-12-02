@@ -4250,6 +4250,7 @@ def direct_db_query(
     tags=["admin"],
     include_in_schema=True,
     response_model=int,
+    openapi_extra=access("PROJECT_MANAGE"),
 )
 def technical_export(
     project_id: int = Query(
@@ -4274,6 +4275,7 @@ def technical_export(
     tags=["admin"],
     include_in_schema=True,
     response_model=int,
+    openapi_extra=access("APP_ADMIN"),
 )
 def technical_import(
     archive_name: str = Query(

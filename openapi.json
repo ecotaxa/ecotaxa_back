@@ -7050,7 +7050,8 @@
               }
             }
           }
-        }
+        },
+        "x-access-rule":"PROJECT_MANAGE"
       }
     },
     "/admin/technical_import":{
@@ -7116,7 +7117,8 @@
               }
             }
           }
-        }
+        },
+        "x-access-rule":"APP_ADMIN"
       }
     },
     "/jobs/":{
