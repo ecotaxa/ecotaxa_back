@@ -808,6 +808,12 @@ class UserService(Service):
                         value = self._pw_hasher.hash_password(value)
                 else:
                     value = getattr(update_src, col.name)
+                if (
+                    update_src.id == -1
+                    and col == User.usercreationreason
+                    and value is None
+                ):
+                    value = ""
                 if update_src.id == -1 or value is not None:
                     setattr(user_to_update, col.name, value)
         if actions is not None:
@@ -1097,7 +1103,14 @@ class UserService(Service):
             # "orcid",
         ]
         for f in major_fields:
-            if getattr(update_src, f) != getattr(user_to_update, f):
+            new_val = getattr(update_src, f)
+            if (
+                f == "usercreationreason"
+                and user_to_update.id is not None
+                and new_val is None
+            ):
+                continue
+            if new_val != getattr(user_to_update, f):
                 return True
         return False
 

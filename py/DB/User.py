@@ -80,8 +80,8 @@ class Person(Model):
     country: Mapped[str | None] = mapped_column(String(50))
     orcid: Mapped[str | None] = mapped_column(String(20))
     type: Mapped[str] = mapped_column(String(10), nullable=False)
-    usercreationdate: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP, default=func.now()
+    usercreationdate: Mapped[datetime] = mapped_column(
+        TIMESTAMP, default=func.now(), server_default=func.now(), nullable=False
     )
     organization_id: Mapped[int | None] = mapped_column(
         INTEGER, ForeignKey("organizations.id")
@@ -117,6 +117,7 @@ class Guest(Person):
         user.country = self.country
         user.orcid = self.orcid
         user.usercreationdate = self.usercreationdate
+        user.usercreationreason = ""
         user.organization_id = self.organization_id
         return user
 
@@ -127,7 +128,9 @@ class User(Person):
     status_date: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     status_admin_comment: Mapped[str | None] = mapped_column(String(255))
     preferences: Mapped[str | None] = mapped_column(String(40000))
-    usercreationreason: Mapped[str | None] = mapped_column(String(1000))
+    usercreationreason: Mapped[str] = mapped_column(
+        String(1000), default="", server_default="", nullable=False
+    )
     # Mail status: True for verified, default NULL
     mail_status: Mapped[bool | None] = mapped_column(Boolean())
     # Date the mail status was set

@@ -93,7 +93,7 @@ def test_plain_API_login(database, client):
         "name": "User Creating Projects",
         "organisation": "org3",
         "usercreationdate": "2020-05-13T08:59:48.701060",
-        "usercreationreason": None,
+        "usercreationreason": "",
         "can_do": [1, 4],
         "mail_status": None,
     }
