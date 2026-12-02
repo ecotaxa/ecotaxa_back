@@ -14,18 +14,16 @@ WARNING line of the ``access_shadow`` logger::
     ACCESS SHADOW diff: user_wants user=12 action=READ resource=project[34] old=allow new=Not authorized
 
 Nothing in the shadow can change the answer: its own errors are logged and swallowed.
-Disabled with the environment variable ``ECOTAXA_ACCESS_SHADOW=0``.
+Disabled with ``ACCESS_SHADOW = off`` in the configuration, read at each check.
 """
 import functools
 import inspect
-import os
 from typing import Any, Callable, Optional, Sequence, Tuple, TypeVar
 
+from helpers.AppConfig import Config
 from helpers.DynamicLogs import get_logger
 
 logger = get_logger("access_shadow")
-
-ENABLED = os.environ.get("ECOTAXA_ACCESS_SHADOW", "1") != "0"
 
 ALLOW = "allow"
 # Same messages as BO.Rights, not imported: BO.Rights imports this module
@@ -93,13 +91,13 @@ def shadow_check(describe: Callable[..., Question]) -> Callable[[F], F]:
     and returns the question to ask AccessControl."""
 
     def decorate(func: F) -> F:
-        if not ENABLED:
-            return func
         signature = inspect.signature(func)
         method = func.__name__
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
+            if not Config().get_access_shadow():
+                return func(*args, **kwargs)
             try:
                 question = _describe(describe, signature, args, kwargs)
             except Exception as exc:
