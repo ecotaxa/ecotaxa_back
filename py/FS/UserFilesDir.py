@@ -51,7 +51,7 @@ class UserFilesDirectory(object):
             registry_dir=get_unpack_registry_dir(),
         )
 
-    async def add_file(self, name: str, path: Optional[str], stream: UploadFile) -> str:
+    def add_file(self, name: str, path: Optional[str], stream: UploadFile) -> str:
         """
         Add the byte stream as the file with name 'name' into self.
         :param name: File name.
@@ -65,12 +65,10 @@ class UserFilesDirectory(object):
             base_path /= path[: -len(name)]
             self.ensure_exists(base_path)
         source_path = base_path.absolute().joinpath(name.lstrip(os.path.sep))
-        # Copy data from the stream into source_path
+        # Copy data from the stream into source_path. The endpoint is synchronous,
+        # so this runs in FastAPI's worker thread and cannot block the event loop.
         with open(source_path, "wb") as file:
-            buff = await stream.read(BUFFER_SIZE)
-            while len(buff) != 0:
-                file.write(buff)  # type: ignore # Mypy is unaware of async read result
-                buff = await stream.read(BUFFER_SIZE)
+            shutil.copyfileobj(stream.file, file, BUFFER_SIZE)
         compressed_path = base_path.absolute() / name.lstrip(os.path.sep)
         self.unpacker.compressed_origin = compressed_path
         self.unpacker.dispatch_unpack(compressed_path, base_path.absolute())

@@ -4389,7 +4389,7 @@ def list_user_files(
     },
     response_model=str,
 )
-async def put_user_file(  # async due to await file store
+def put_user_file(
     file: UploadFile = File(..., title="File", description="data stream"),
     path: Optional[str] = Form(
         title="Path",
@@ -4413,7 +4413,7 @@ async def put_user_file(  # async due to await file store
     with UserFilesFolderService() as sce:
         with ValidityThrower(), RightsThrower():
             assert ".." not in str(path), "Forbidden"
-            file_name = await sce.store(current_user, file, path)
+            file_name = sce.store(current_user, file, path)
     return file_name
 
 

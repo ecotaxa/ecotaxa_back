@@ -95,7 +95,7 @@ async def _start_unpack(
     A failure during the wait is raised.
     """
     user_dir.unpacker.upload_id = tus_path.name
-    status = _new_status(tus_path.name, user_id, name)
+    status = await asyncio.to_thread(_new_status, tus_path.name, user_id, name)
     if status is not None:
         # Before the task, so a poll right after the last PATCH finds it
         status.update({"state": "unpacking", "percent": 0})
@@ -127,6 +127,41 @@ def _new_status(upload_id: str, user_id: int, name: str) -> Optional[UnpackStatu
         return None
 
 
+def _link_upload(tus_path: Path, dest_path: Path, original_name: str) -> None:
+    """Link the TUS upload at its destination, replacing a stale file."""
+    try:
+        os.link(tus_path, dest_path)
+    except FileExistsError:
+        # Already there
+        if dest_path.is_dir():
+            raise UnprocessableEntityException(
+                "A folder named '%s' is already there" % original_name
+            )
+        dest_path.unlink(missing_ok=True)
+        os.link(tus_path, dest_path)
+
+
+def _move_plain_upload(
+    tus_path: Path, dest_path: Path, dest_dir: Path, original_name: str
+) -> Path:
+    """Move a plain (uncompressed) upload to a free destination name."""
+    stem = Path(original_name).stem
+    suffix = Path(original_name).suffix
+    counter = 1
+    while dest_path.is_dir():
+        logger.warning(
+            "Destination %s is a directory, appending suffix to filename",
+            dest_path,
+        )
+        new_name = f"{stem}_{counter}{suffix}"
+        dest_path = dest_dir / new_name
+        counter += 1
+    if dest_path.exists():  # Always a file due to above
+        logger.info("Destination file %s already exists, overwriting", dest_path)
+    shutil.move(tus_path, str(dest_path))
+    return dest_path
+
+
 async def on_tus_upload_complete(
     file_path: str, metadata: Dict[str, Any], current_user_id: int
 ) -> None:
@@ -147,7 +182,7 @@ async def on_tus_upload_complete(
     else:
         # Ensure no directory traversal
         original_name = os.path.basename(original_name)
-    claim = claim_upload(tus_path.name)
+    claim = await asyncio.to_thread(claim_upload, tus_path.name)
     if claim is None:
         # tuspyserver called the hook again for an empty PATCH at the final offset
         logger.info(
@@ -159,21 +194,16 @@ async def on_tus_upload_complete(
     try:
 
         user_dir = UserFilesDirectory(current_user_id)
-        dest_dir = destination_directory(user_dir, metadata.get("path"))
+        dest_dir = await asyncio.to_thread(
+            destination_directory, user_dir, metadata.get("path")
+        )
         dest_path = dest_dir / original_name
 
-        if Unpacker.is_compressed(tus_path):
+        if await asyncio.to_thread(Unpacker.is_compressed, tus_path):
             # Link destination, we have the upload from 2 inodes now.
-            try:
-                os.link(tus_path, dest_path)
-            except FileExistsError:
-                # Already there
-                if dest_path.is_dir():
-                    raise UnprocessableEntityException(
-                        "A folder named '%s' is already there" % original_name
-                    )
-                dest_path.unlink(missing_ok=True)
-                os.link(tus_path, dest_path)
+            await asyncio.to_thread(
+                _link_upload, tus_path, dest_path, original_name
+            )
             await _start_unpack(
                 user_dir,
                 tus_path,
@@ -184,43 +214,40 @@ async def on_tus_upload_complete(
             )
         else:
             # Plain uncompressed file case, should not happen with EcoTaxa client which always sends a zip
-            stem = Path(original_name).stem
-            suffix = Path(original_name).suffix
-            counter = 1
-            while dest_path.is_dir():
-                logger.warning(
-                    "Destination %s is a directory, appending suffix to filename",
-                    dest_path,
-                )
-                new_name = f"{stem}_{counter}{suffix}"
-                dest_path = dest_dir / new_name
-                counter += 1
-            if dest_path.exists():  # Always a file due to above
-                logger.info(
-                    "Destination file %s already exists, overwriting", dest_path
-                )
-            shutil.move(tus_path, str(dest_path))
+            dest_path = await asyncio.to_thread(
+                _move_plain_upload, tus_path, dest_path, dest_dir, original_name
+            )
             # Keep policy to exclude unwanted files, on the moved file, in its directory.
             # The client may be gone, so report a refusal to the user in the status too.
-            status = _new_status(tus_path.name, current_user_id, dest_path.name)
+            status = await asyncio.to_thread(
+                _new_status, tus_path.name, current_user_id, dest_path.name
+            )
             if status is not None:
                 user_dir.unpacker.status_reporter = status.update
-            user_dir.unpacker.dispatch_unpack(dest_path, dest_dir)
+            await asyncio.to_thread(
+                user_dir.unpacker.dispatch_unpack, dest_path, dest_dir
+            )
             logger.info(
                 "TUS file upload complete: moved %s to %s", file_path, dest_path
             )
     except Exception as e:
         # Allow a retry, the upload was not (or not fully) treated
-        release_claim(claim)
+        await asyncio.to_thread(release_claim, claim)
         # tuspyserver lets it through, so it is the response to the last PATCH
         logger.error(
             "Error in on_tus_upload_complete: %s",
             str(e),
             exc_info=not isinstance(e, BaseAppException),
         )
-        raise _upload_failure(
-            user_dir, tus_path.name, current_user_id, original_name, e
+        failure = await asyncio.to_thread(
+            _upload_failure,
+            user_dir,
+            tus_path.name,
+            current_user_id,
+            original_name,
+            e,
         )
+        raise failure
 
 
 def _upload_failure(

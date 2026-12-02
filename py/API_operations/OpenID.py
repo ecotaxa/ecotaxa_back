@@ -2,8 +2,9 @@
 # This file is part of Ecotaxa, see license.md in the application root directory for license informations.
 # Copyright (C) 2015-2026  Picheral, Colin, Irisson (UPMC-CNRS)
 
+import asyncio
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlencode
 
 from authlib.integrations.starlette_client import OAuth
@@ -185,6 +186,20 @@ def _email_is_verified(user_info: Dict) -> bool:
     return False
 
 
+def _register_openid_user(
+    new_user: UserModelWithRights, issuer: str, subject: str
+) -> Tuple[Any, int]:
+    """
+    Database part of the callback, run in a worker thread so the event loop
+    keeps serving other requests while the user is looked up/created.
+    """
+    with UserService() as sce:
+        db_user = sce.add_openid_user(
+            new_user=new_user, issuer=issuer, subject=subject
+        )
+        return db_user.status, db_user.id
+
+
 @router.get(
     "/callback",
     operation_id="openid_callback",
@@ -242,33 +257,31 @@ async def openid_callback(request: Request):
         password=None,
     )
 
-    with UserService() as sce:
-        try:
-            db_user = sce.add_openid_user(
-                new_user=new_user, issuer=issuer, subject=subject
-            )
-        except OpenIDAccountConflict as e:
-            # issuer/subject identify the refused login without logging PII
-            logger.warning(
-                "OpenID login refused for identity %s/%s: %s",
-                issuer,
-                subject,
-                e.detail,
-            )
-            raise HTTPException(status_code=e.status_code, detail=[e.detail])
-        # A blocked, inactive or not-yet-validated account must not get a token,
-        # even when the provider authenticates it fine.
-        if db_user.status != UserStatus.active.value:
-            logger.warning(
-                "OpenID login refused for non-active user %d (status %s)",
-                db_user.id,
-                db_user.status,
-            )
-            raise HTTPException(
-                status_code=403,
-                detail=[UserService.openid_account_status_detail(db_user.status)],
-            )
-        user_id = db_user.id
+    try:
+        db_status, user_id = await asyncio.to_thread(
+            _register_openid_user, new_user, issuer, subject
+        )
+    except OpenIDAccountConflict as e:
+        # issuer/subject identify the refused login without logging PII
+        logger.warning(
+            "OpenID login refused for identity %s/%s: %s",
+            issuer,
+            subject,
+            e.detail,
+        )
+        raise HTTPException(status_code=e.status_code, detail=[e.detail])
+    # A blocked, inactive or not-yet-validated account must not get a token,
+    # even when the provider authenticates it fine.
+    if db_status != UserStatus.active.value:
+        logger.warning(
+            "OpenID login refused for non-active user %d (status %s)",
+            user_id,
+            db_status,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail=[UserService.openid_account_status_detail(db_status)],
+        )
 
     logger.info("OpenID login for user %d", user_id)
     front_url = Config().get_account_validation_url()

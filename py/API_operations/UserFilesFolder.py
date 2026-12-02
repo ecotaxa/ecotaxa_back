@@ -66,7 +66,7 @@ class UserFilesFolderService(Service):
         assert ".." not in filename, "Forbidden"
         return ospath.basename(filename.rstrip(ospath.sep))
 
-    async def store(
+    def store(
         self,
         current_user_id: UserIDT,
         file: UploadFile,
@@ -85,7 +85,7 @@ class UserFilesFolderService(Service):
 
         folder = UserFilesDirectory(current_user_id)
         try:
-            ret = await folder.add_file(file_name, path, file)
+            ret = folder.add_file(file_name, path, file)
         except BaseAppException as e:
             code, message = folder.unpacker.unpack_failure(file_name, e)
             raise HTTPException(status_code=code, detail=message)
