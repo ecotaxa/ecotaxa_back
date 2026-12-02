@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Set, Optional
 
 from fastapi import Depends, HTTPException, Request
+from fastapi.routing import APIRoute
 from tuspyserver import create_tus_router
 from tuspyserver.file import _validate_uid_within_dir
 from tuspyserver.lock import acquire_upload_lock
@@ -22,6 +23,7 @@ from FS.Uploads import (
     release_claim,
 )
 from FS.UserFilesDir import UserFilesDirectory
+from BO.AccessRules import access
 from helpers.AppConfig import Config
 from helpers.CustomException import BaseAppException, UnprocessableEntityException
 from helpers.DynamicLogs import get_logger
@@ -367,7 +369,7 @@ def create_big_files_router():
     """
     Create the TUS router for big files.
     """
-    return create_tus_router(
+    router = create_tus_router(
         prefix=TUS_PREFIX,
         storage=hybrid_storage,
         max_size=Config().get_max_upload_size(),  # Same as client
@@ -375,3 +377,9 @@ def create_big_files_router():
         upload_complete_dep=get_on_complete_handler,
         tags=["MyFiles"],
     )
+    # The library builds the routes: declare their access rule here (tus_auth needs a user).
+    # Before include_router, which copies openapi_extra.
+    for route in router.routes:
+        if isinstance(route, APIRoute):
+            route.openapi_extra = {**(route.openapi_extra or {}), **access("LOGGED_IN")}
+    return router

@@ -26,7 +26,9 @@ def _shadow_lines(caplog, kind="diff"):
 
 
 @pytest.fixture
-def shadow_log(caplog):
+def shadow_log(caplog, monkeypatch):
+    # get_logger() sets propagate=False, so caplog (on the root logger) would see nothing
+    monkeypatch.setattr(access_shadow.logger, "propagate", True)
     caplog.set_level(logging.WARNING, logger="access_shadow")
     return caplog
 
