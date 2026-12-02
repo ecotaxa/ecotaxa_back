@@ -190,3 +190,12 @@ def test_patch_project_cnn_image_position_validation(fastapi):
     assert "1 object(s)" in rsp.json()["detail"]
     assert fastapi.get(get_url, headers=ADMIN_AUTH).json()["cnn_image_position"] is None
     assert _count_features(obj_ids) == len(obj_ids)
+
+
+def test_patch_project_invalid_title(fastapi):
+    prj_id = create_project(ADMIN_USER_ID, "Patch Test Invalid Title")
+    url = PATCH_URL.format(project_id=prj_id)
+    for bad_title in (" Leading space", "Trailing space ", "Tab\there", "\tLeading tab", "Trailing tab\t"):
+        rsp = fastapi.patch(url, headers=ADMIN_AUTH, json={"title": bad_title})
+        assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, rsp.text
+        assert "Project title must not contain tabs or leading/trailing spaces." in rsp.text

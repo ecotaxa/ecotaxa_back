@@ -491,6 +491,14 @@ class _AddedToProject(BaseModel):
     # owner: UserModel = Field(title="Owner of this project")
 
 
+def _validate_project_title(v: Optional[str]) -> Optional[str]:
+    if v is not None and ("\t" in v or v.startswith(" ") or v.endswith(" ")):
+        raise ValueError(
+            "Project title must not contain tabs or leading/trailing spaces."
+        )
+    return v
+
+
 class ProjectModel(_AddedToProject, _ProjectModelFromDB):
     """
     Basic and computed information about the Project."""
@@ -506,6 +514,13 @@ class ProjectModel(_AddedToProject, _ProjectModelFromDB):
     )
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        ret = _validate_project_title(v)
+        assert ret is not None
+        return ret
 
 
 class ProjectReq(BaseModel):
@@ -597,6 +612,11 @@ class ProjectReq(BaseModel):
         title="Contact",
         description="The contact person is a manager who serves as the contact person for other users and EcoTaxa's managers.",
     )
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_project_title(v)
 
     @field_validator("formulae")
     @classmethod
@@ -909,6 +929,13 @@ class CreateProjectReq(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={"title": "Create project request Model"}
     )
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        ret = _validate_project_title(v)
+        assert ret is not None
+        return ret
 
 
 class BulkUpdateReq(BaseModel):

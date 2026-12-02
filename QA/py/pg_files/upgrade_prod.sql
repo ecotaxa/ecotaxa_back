@@ -4060,6 +4060,20 @@ UPDATE alembic_version SET version_num='0a4ff97388a9' WHERE alembic_version.vers
 
 COMMIT;
 
+BEGIN;
+
+-- Running upgrade 0a4ff97388a9 -> 4294333140d4
+
+UPDATE projects
+SET title = btrim(replace(title, chr(9), ' '), ' ')
+WHERE position(chr(9) IN title) > 0
+   OR title LIKE ' %'
+   OR title LIKE '% ';
+
+UPDATE alembic_version SET version_num='4294333140d4' WHERE alembic_version.version_num = '0a4ff97388a9';
+
+COMMIT;
+
 ------- Leave on tail
 
 ALTER TABLE alembic_version REPLICA IDENTITY FULL;

@@ -55,6 +55,14 @@ def test_create_project(fastapi):
     assert int(response.json()) > 0
 
 
+def test_create_project_invalid_title(fastapi):
+    url = "/projects/create"
+    for bad_title in (" Leading space", "Trailing space ", "Tab\there", "\tLeading tab", "Trailing tab\t"):
+        response = fastapi.post(url, headers=ADMIN_AUTH, json={"title": bad_title})
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, response.text
+        assert "Project title must not contain tabs or leading/trailing spaces." in response.text
+
+
 def test_clone_project(fastapi):
     prj_id = do_test_import(fastapi, "Clone source")
     url = "/projects/create"

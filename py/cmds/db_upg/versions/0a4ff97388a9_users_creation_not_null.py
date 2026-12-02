@@ -7,8 +7,8 @@ Create Date: 2026-12-02 09:21:13.624645
 """
 
 # revision identifiers, used by Alembic.
-revision = '0a4ff97388a9'
-down_revision = '324867bfe911'
+revision = "0a4ff97388a9"
+down_revision = "324867bfe911"
 
 import sqlalchemy as sa
 from alembic import op
@@ -16,7 +16,9 @@ from sqlalchemy.dialects import postgresql
 
 
 def upgrade():
-    op.execute("UPDATE users SET usercreationreason = '' WHERE usercreationreason IS NULL")
+    op.execute(
+        "UPDATE users SET usercreationreason = '' WHERE usercreationreason IS NULL"
+    )
     op.execute(
         "UPDATE users SET usercreationdate = '2017-01-01 00:00:00' WHERE usercreationdate IS NULL"
     )

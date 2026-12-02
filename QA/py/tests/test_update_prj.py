@@ -371,3 +371,16 @@ def test_update_prj_cnn_image_position_clears_features(fastapi):
     rsp = fastapi.put(upd_url, headers=ADMIN_AUTH, json=upd_json)
     assert rsp.status_code == status.HTTP_200_OK, rsp.text
     assert _count_features(obj_ids) == 0
+
+
+def test_update_prj_invalid_title(fastapi):
+    prj_id, _ = do_import_uvp6(fastapi, "Test Project Invalid Title Update")
+    qry_url = PROJECT_QUERY_URL.format(project_id=prj_id, manage=True)
+    upd_url = PROJECT_UPDATE_URL.format(project_id=prj_id)
+    upd_json = fastapi.get(qry_url, headers=ADMIN_AUTH).json()
+
+    for bad_title in (" Leading space", "Trailing space ", "Tab\there", "\tLeading tab", "Trailing tab\t"):
+        upd_json["title"] = bad_title
+        rsp = fastapi.put(upd_url, headers=ADMIN_AUTH, json=upd_json)
+        assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, rsp.text
+        assert "Project title must not contain tabs or leading/trailing spaces." in rsp.text
