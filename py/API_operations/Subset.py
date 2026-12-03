@@ -13,7 +13,7 @@ from BO.Mappings import ProjectMapping
 from BO.ObjectSet import DescribedObjectSet, EnumeratedObjectSet, ObjectIDListT
 from BO.Prediction import DeepFeatures, PredictionCause, PREDICTION_REGEN_MSG
 from BO.Project import ProjectBO
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from BO.TSVFile import TSVFile
 from BO.Training import TrainingBOProvider
 from BO.helpers.ImportHelpers import ImportHow
@@ -92,10 +92,12 @@ class SubsetServiceOnProject(JobServiceOnProjectBase):
         """
         Initial run, basically just create the job.
         """
-        # Security check
-        RightsBO.user_wants(self.session, current_user_id, Action.READ, self.prj_id)
-        RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, self.dest_prj.projid
+        # Security check: read the source, manage the destination. Both become recent.
+        self.read_project(current_user_id, self.prj_id)
+        self.rw_acl.enforce(
+            Subject(current_user_id),
+            Action.ADMINISTRATE,
+            Resource.project(self.dest_prj.projid),
         )
         # Security OK, create pending job
         self.create_job(self.JOB_TYPE, current_user_id)
