@@ -16,7 +16,6 @@ from API_operations.Tokens import RefreshTokenService
 from API_operations.helpers.JobService import JobServiceBase, ArgsDict
 from BO.Job import JobBO
 from BO.Project import ProjectBO
-from BO.Rights import RightsBO
 from BO.Taxonomy import TaxonomyBO
 from DB.Acquisition import ACQ_PRJ_OFFSET
 from DB.Job import JobIDT, Job, DBJobStateEnum
@@ -25,7 +24,6 @@ from DB.Prediction import PredictionHisto, Prediction
 from DB.Project import Project, ProjectIDListT
 from DB.Sample import SAM_PRJ_OFFSET
 from DB.Training import Training, IN_PROGRESS_DATE
-from DB.User import Role
 from DB.helpers import Result
 from DB.helpers import Session
 from DB.helpers.Direct import text
@@ -58,9 +56,7 @@ class NightlyJobService(JobServiceBase):
         Initial creation.
         """
         # Security check
-        _user = RightsBO.user_has_role(
-            self.ro_session, current_user_id, Role.APP_ADMINISTRATOR
-        )
+        self.require_app_admin(current_user_id)
         self.create_job(self.JOB_TYPE, current_user_id)
         return self.job_id
 
