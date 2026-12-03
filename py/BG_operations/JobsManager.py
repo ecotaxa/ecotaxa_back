@@ -7,7 +7,7 @@ import os
 import signal
 import sys
 import threading
-from datetime import timedelta, timezone
+from datetime import timedelta
 from multiprocessing.connection import wait as mp_wait
 from os import EX_TEMPFAIL
 from threading import Thread
@@ -24,6 +24,7 @@ from DB.Job import Job, DBJobStateEnum, JobIDT
 from DB.User import Role, UserRole
 from DB.helpers.Connection import DatabaseConnectionException
 from DB.helpers.ORM import clone_of
+from DB.helpers.Postgres import db_server_now
 from helpers import DateTime
 from helpers.DevMode import is_debug_mode, is_pytest
 from helpers.DynamicLogs import (
@@ -227,13 +228,13 @@ class JobsManager(Service):
         running_jobs: List[Job] = list(self.session.scalars(stmt).all())
         if not running_jobs:
             return
-        now = DateTime.now_time()
+        now = db_server_now(self.session)
         cutoff_time = now - STUCK_PREDICTION_TIMEOUT
         modified = False
         for a_job in running_jobs:
             updated_on = a_job.updated_on
             if updated_on.tzinfo is None:
-                updated_on = updated_on.replace(tzinfo=timezone.utc)
+                updated_on = updated_on.replace(tzinfo=now.tzinfo)
             if updated_on > cutoff_time:
                 continue
             logger.warning(

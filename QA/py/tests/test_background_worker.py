@@ -306,3 +306,108 @@ def test_interpret_runner_result_starting_failure_marks_error():
     assert the_job.state == DBJobStateEnum.Error
     assert "exit code 1" in the_job.progress_msg
     session.commit.assert_called_once_with()
+
+
+def test_background_worker_calls_fail_stuck_prediction_jobs_periodically():
+    stuck_calls = 0
+
+    def mock_fail_stuck(self):
+        nonlocal stuck_calls
+        stuck_calls += 1
+        if stuck_calls == 1:
+            raise RuntimeError("Transient stuck check error")
+
+    p1, p2, p3, p4 = _mock_scheduler_service()
+    with (
+        p1,
+        p2,
+        p3,
+        p4,
+        patch.object(JobsManager, "run_one", return_value=None),
+        patch.object(JobsManager, "fail_stuck_prediction_jobs", new=mock_fail_stuck),
+        patch.object(BackgroundWorkerMod, "JOB_INTERVAL", 0.02),
+        patch.object(BackgroundWorkerMod, "STUCK_PREDICTION_CHECK_INTERVAL", 0.05),
+    ):
+        worker = BackgroundWorker()
+        try:
+            time.sleep(0.18)
+            assert stuck_calls >= 2
+            assert worker.the_thread is not None
+            assert worker.the_thread.is_alive() is True
+        finally:
+            worker.shutdown()
+
+
+def test_fail_stuck_prediction_jobs_marks_old_jobs_and_keeps_recent():
+    from datetime import datetime, timedelta, timezone
+    from BG_operations.JobsManager import STUCK_PREDICTION_TIMEOUT
+
+    now = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc)
+    # Naive datetime (as returned by PostgreSQL TIMESTAMP) older than timeout
+    stuck_job = SimpleNamespace(
+        id=101,
+        type=PredictForProject.JOB_TYPE,
+        state=DBJobStateEnum.Running,
+        progress_msg="Predicting",
+        updated_on=(now - STUCK_PREDICTION_TIMEOUT - timedelta(seconds=1)).replace(
+            tzinfo=None
+        ),
+    )
+    # Aware datetime newer than timeout
+    recent_job = SimpleNamespace(
+        id=102,
+        type=PredictForProject.JOB_TYPE,
+        state=DBJobStateEnum.Running,
+        progress_msg="Predicting",
+        updated_on=now - STUCK_PREDICTION_TIMEOUT + timedelta(seconds=30),
+    )
+
+    mgr = JobsManager.__new__(JobsManager)
+    mgr.session = MagicMock()
+    mgr.session.scalars.return_value.all.return_value = [stuck_job, recent_job]
+
+    with patch("BG_operations.JobsManager.db_server_now", return_value=now):
+        mgr.fail_stuck_prediction_jobs()
+
+    assert stuck_job.state == DBJobStateEnum.Error
+    assert "stuck" in stuck_job.progress_msg.lower()
+    assert stuck_job.updated_on == now
+    assert recent_job.state == DBJobStateEnum.Running
+    assert recent_job.progress_msg == "Predicting"
+    mgr.session.commit.assert_called_once_with()
+
+
+def test_fail_stuck_prediction_jobs_no_commit_when_none_stuck():
+    from datetime import datetime, timedelta, timezone
+    from BG_operations.JobsManager import STUCK_PREDICTION_TIMEOUT
+
+    now = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc)
+    recent_job = SimpleNamespace(
+        id=103,
+        type=PredictForProject.JOB_TYPE,
+        state=DBJobStateEnum.Running,
+        progress_msg="Predicting",
+        updated_on=(now - STUCK_PREDICTION_TIMEOUT + timedelta(seconds=60)).replace(
+            tzinfo=None
+        ),
+    )
+
+    mgr = JobsManager.__new__(JobsManager)
+    mgr.session = MagicMock()
+    mgr.session.scalars.return_value.all.return_value = [recent_job]
+
+    with patch("BG_operations.JobsManager.db_server_now", return_value=now):
+        mgr.fail_stuck_prediction_jobs()
+
+    assert recent_job.state == DBJobStateEnum.Running
+    mgr.session.commit.assert_not_called()
+
+
+def test_fail_stuck_prediction_jobs_noop_when_empty():
+    mgr = JobsManager.__new__(JobsManager)
+    mgr.session = MagicMock()
+    mgr.session.scalars.return_value.all.return_value = []
+
+    mgr.fail_stuck_prediction_jobs()
+
+    mgr.session.commit.assert_not_called()
