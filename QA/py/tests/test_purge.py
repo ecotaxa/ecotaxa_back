@@ -5,6 +5,8 @@
 import logging
 
 import pytest
+
+from BO.AccessControl import ResourceNotFound
 from API_operations.CRUD.Projects import ProjectsService
 from API_operations.ObjectManager import ObjectManager
 
@@ -20,7 +22,7 @@ def test_purge_plain(fastapi):
     with ProjectsService() as sce:
         sce.delete(current_user_id=ADMIN_USER_ID, projid=projid, only_objects=False)
     # Check it's gone
-    with pytest.raises(AssertionError, match="Not found"):
+    with pytest.raises(ResourceNotFound):
         with ProjectsService() as sce:
             sce.delete(current_user_id=ADMIN_USER_ID, projid=projid, only_objects=False)
 
