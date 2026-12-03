@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Tuple, List, Any, Dict, Optional
 
 from BG_operations.JobsManager import JobsManager
+from BO.AccessControl import AccessDenied, Action, Resource, Subject
 from BO.Job import JobBO
-from BO.Rights import RightsBO, NOT_FOUND, NOT_AUTHORIZED
+from BO.Rights import NOT_FOUND
 from DB.Job import JobIDT, DBJobStateEnum, Job
-from DB.User import Role, User, UserIDT
+from DB.User import UserIDT
 from FS.TempDirForTasks import TempDirForTasks
 from ..helpers.JobService import JobServiceBase
 from ..helpers.Service import Service
@@ -36,12 +37,11 @@ class JobCRUDService(Service):
         List jobs, if administrator mode then list all of them (for monitoring) else only return the jobs
         owned by caller.
         """
-        # current_user = self.ro_session.get(User,current_user_id)
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
-        # assert current_user is not None
-        assert not admin_mode or (
-            admin_mode and current_user.has_role(Role.APP_ADMINISTRATOR)
-        ), NOT_AUTHORIZED
+        subject = Subject(current_user_id)
+        if admin_mode:
+            self.acl.enforce(subject, Action.ADMINISTRATE_APP, Resource.global_())
+        else:
+            self.acl.require_user(subject)
         qry = self.ro_session.query(Job).filter(Job.id > 0)
         if not admin_mode:
             qry = qry.filter(Job.owner_id == current_user_id)
@@ -59,12 +59,10 @@ class JobCRUDService(Service):
         # Sanity & security checks
         job = self.ro_session.get(Job, job_id)
         assert job is not None, NOT_FOUND
-        # current_user = self.ro_session.get(User,current_user_id)
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
-        # assert current_user is not None
-        assert (job.owner_id == current_user_id) or (
-            current_user.has_role(Role.APP_ADMINISTRATOR)
-        ), NOT_AUTHORIZED
+        # Its owner or an app admin
+        self.acl.enforce(
+            Subject(current_user_id), Action.READ, Resource.job(job.owner_id)
+        )
         return JobBO(job)
 
     def _query_for_update(self, current_user_id: UserIDT, job_id: JobIDT) -> JobBO:
@@ -74,18 +72,18 @@ class JobCRUDService(Service):
         # Sanity & security checks before acquiring the FOR UPDATE row lock
         ro_job = self.ro_session.get(Job, job_id)
         assert ro_job is not None, NOT_FOUND
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
-        is_admin = current_user.has_role(Role.APP_ADMINISTRATOR)
-        assert (ro_job.owner_id == current_user_id) or is_admin, NOT_AUTHORIZED
+        subject = Subject(current_user_id)
+        self.acl.enforce(subject, Action.READ, Resource.job(ro_job.owner_id))
 
         try:
             job = JobBO.get_for_update(self.session, job_id)
         except ValueError:
             assert False, NOT_FOUND
-        if not ((job.owner_id == current_user_id) or is_admin):
+        # Again on the locked row, the owner could have changed in between
+        if not self.acl.probe(subject, Action.READ, Resource.job(job.owner_id)):
             self.session.rollback()
             job._session = None
-            assert False, NOT_AUTHORIZED
+            raise AccessDenied()
         return job
 
     def get_file(

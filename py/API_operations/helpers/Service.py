@@ -187,7 +187,8 @@ class Service(BaseService, ContextManager):
     def acl(self):
         """
         The access-control routine (BO.AccessControl) on this service's read-only session.
-        Not used to decide anything yet, see BO.AccessShadow.
+        Decides the job checks (CRUD/Jobs.py); elsewhere RightsBO still decides and
+        AccessControl is only asked in shadow mode (BO.AccessShadow).
         """
         from BO.AccessControl import AccessControl  # local: BO imports services' helpers
 
