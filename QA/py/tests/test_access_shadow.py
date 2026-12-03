@@ -2,6 +2,7 @@
 # Shadow mode of the access control (py/BO/AccessShadow.py): the RightsBO checks still
 # decide, AccessControl is asked the same question and disagreements are logged.
 import logging
+import uuid
 
 import pytest
 from starlette import status
@@ -161,3 +162,140 @@ def test_global_actions_agree_with_rights_for_every_user(fastapi):
                     access_control.Resource.global_(),
                 )
                 assert new.allowed == (action in old), (a_user.id, action.name)
+
+
+# -- cases found on a real database by shadow_compare.py, not reached by the probe ----------
+# A non-active subject (inactive / blocked / pending account, or an id with no account)
+# still holding a valid token. RightsBO.get_user_throw refuses it first, whatever the
+# project; AccessControl decides on the project first.
+NON_ACTIVE = [
+    UserStatus.inactive.value,
+    UserStatus.blocked.value,
+    UserStatus.pending.value,
+    None,  # no such user
+]
+MISSING_PRJ = 999999
+
+
+@pytest.fixture
+def non_active_user(request):
+    """Id of a user in the given status, or of no user at all for None."""
+    status_ = request.param
+    if status_ is None:
+        return 987654
+    from tests.test_users_with_validation import create_db_user
+
+    tag = uuid.uuid4().hex[:6]
+    return create_db_user(
+        email="shadow_status_%s@test.org" % tag,
+        name="Shadow status %s %s" % (status_, tag),
+        status=status_,
+    )
+
+
+def _grant(user_id, prj_id, privilege):
+    from DB.ProjectPrivilege import ProjectPrivilege
+
+    with ProjectsService() as sce:
+        priv = ProjectPrivilege()
+        priv.projid, priv.member, priv.privilege = prj_id, user_id, privilege
+        sce.session.add(priv)
+        sce.session.commit()
+
+
+@pytest.mark.parametrize("non_active_user", NON_ACTIVE, indirect=True)
+def test_known_difference_non_active_user_reads_open_project(
+    fastapi, shadow_log, non_active_user
+):
+    # old: refused (no active user), new: allowed, an OPEN project being readable by anyone
+    prj_id = create_project(ADMIN_USER_ID, "Shadow non active OPEN", access="2")
+    with ProjectsService() as sce:
+        with pytest.raises(AssertionError, match="Not authorized"):
+            RightsBO.user_wants(
+                sce.session, non_active_user, Action.READ, prj_id, update_preference=False
+            )
+        with pytest.raises(AssertionError, match="Not authorized"):
+            RightsBO.user_wants_read_all(sce.session, non_active_user, [prj_id])
+    assert _shadow_lines(shadow_log) == [
+        "ACCESS SHADOW diff: user_wants user=%d action=READ resource=project[%d] "
+        "old=Not authorized new=allow" % (non_active_user, prj_id),
+        "ACCESS SHADOW diff: user_wants_read_all user=%d action=READ resource=projects[%d] "
+        "old=Not authorized new=allow" % (non_active_user, prj_id),
+    ]
+
+
+@pytest.mark.parametrize("non_active_user", NON_ACTIVE, indirect=True)
+def test_known_difference_non_active_user_missing_project(
+    fastapi, shadow_log, non_active_user
+):
+    # old: "Not authorized" (user checked first), new: "Not found" (project checked first)
+    with ProjectsService() as sce:
+        with pytest.raises(AssertionError, match="Not authorized"):
+            RightsBO.user_wants(
+                sce.session, non_active_user, Action.ANNOTATE, MISSING_PRJ, update_preference=False
+            )
+        with pytest.raises(AssertionError, match="Not authorized"):
+            RightsBO.user_wants_export(
+                sce.session, non_active_user, Action.ADMINISTRATE, MISSING_PRJ, update_preference=False
+            )
+    assert _shadow_lines(shadow_log) == [
+        "ACCESS SHADOW diff: user_wants user=%d action=ANNOTATE resource=project[%d] "
+        "old=Not authorized new=Not found" % (non_active_user, MISSING_PRJ),
+        "ACCESS SHADOW diff: user_wants_export user=%d action=EXPORT_FULL resource=project[%d] "
+        "old=Not authorized new=Not found" % (non_active_user, MISSING_PRJ),
+    ]
+
+
+@pytest.mark.parametrize("non_active_user", NON_ACTIVE[:3], indirect=True)
+def test_non_active_user_privileges_are_ignored_by_both(fastapi, shadow_log, non_active_user):
+    # A Manage privilege on a PRIVATE project gives nothing to a non-active account: both
+    # refuse every action, and every global action, so nothing is logged.
+    prj_id = create_project(ADMIN_USER_ID, "Shadow non active PRIVATE", access="0")
+    _grant(non_active_user, prj_id, "Manage")
+    with ProjectsService() as sce:
+        for action in (Action.READ, Action.ANNOTATE, Action.ADMINISTRATE):
+            with pytest.raises(AssertionError, match="Not authorized"):
+                RightsBO.user_wants(
+                    sce.session, non_active_user, action, prj_id, update_preference=False
+                )
+        for action in (Action.ANNOTATE, Action.ADMINISTRATE):
+            with pytest.raises(AssertionError, match="Not authorized"):
+                RightsBO.user_wants_export(
+                    sce.session, non_active_user, action, prj_id, update_preference=False
+                )
+        with pytest.raises(AssertionError, match="Not authorized"):
+            RightsBO.user_wants_create_project(sce.session, non_active_user)
+        with pytest.raises(AssertionError, match="Not authorized"):
+            RightsBO.user_can_add_taxonomy(sce.session, non_active_user)
+    assert _shadow_lines(shadow_log) == []
+    assert _shadow_lines(shadow_log, "error") == []
+
+
+@pytest.mark.parametrize("access", ["0", "1", "2"])
+def test_export_checks_agree_for_every_privilege(fastapi, shadow_log, access):
+    # user_wants_export, with the actions its callers use (exports/ForProject.py: ANNOTATE,
+    # ADMINISTRATE for backup / with images), for each privilege on each access level.
+    # Its READ branch (OPEN or View *only*) is never called: it would disagree with
+    # AccessControl's EXPORT, see shadow_compare.py.
+    prj_id = create_project(ADMIN_USER_ID, "Shadow export %s" % access, access=access)
+    from tests.test_users_with_validation import create_db_user
+
+    users = {}
+    for privilege in ("View", "Annotate", "Manage", None):
+        users[privilege] = create_db_user(
+            email="shadow_exp_%s@test.org" % uuid.uuid4().hex[:8],
+            name="Shadow export %s %s" % (access, privilege),
+        )
+        if privilege is not None:
+            _grant(users[privilege], prj_id, privilege)
+    with ProjectsService() as sce:
+        for user_id in users.values():
+            for action in (Action.ANNOTATE, Action.ADMINISTRATE):
+                try:
+                    RightsBO.user_wants_export(
+                        sce.session, user_id, action, prj_id, update_preference=False
+                    )
+                except AssertionError:
+                    pass
+    assert _shadow_lines(shadow_log) == []
+    assert _shadow_lines(shadow_log, "error") == []
