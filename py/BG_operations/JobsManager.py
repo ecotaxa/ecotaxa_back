@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import threading
+from datetime import timedelta, timezone
 from multiprocessing.connection import wait as mp_wait
 from os import EX_TEMPFAIL
 from threading import Thread
@@ -15,6 +16,7 @@ from typing import Any, Optional, List, Type, Union, ClassVar
 from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from API_operations.Prediction import PredictForProject
 from API_operations.helpers.JobService import JobServiceBase
 from API_operations.helpers.Service import Service
 from BO.Job import JobBO
@@ -34,6 +36,7 @@ logger = get_logger(__name__)
 spawn_ctx = mp.get_context("spawn")
 
 MAX_PARALLEL_JOBS = 8
+STUCK_PREDICTION_TIMEOUT = timedelta(minutes=10)
 
 
 class BaseJobRunner:
@@ -207,6 +210,45 @@ class JobsManager(Service):
             a_job.updated_on = now
         self.session.commit()
 
+    def fail_stuck_prediction_jobs(self) -> None:
+        """
+        Fetch all running Prediction jobs from DB and mark any whose last update
+        is older than STUCK_PREDICTION_TIMEOUT as Error.
+        """
+        stmt = (
+            select(Job)
+            .where(
+                Job.id > 0,
+                Job.type == PredictForProject.JOB_TYPE,
+                Job.state.in_((DBJobStateEnum.Starting, DBJobStateEnum.Running)),
+            )
+            .with_for_update(skip_locked=True)
+        )
+        running_jobs: List[Job] = list(self.session.scalars(stmt).all())
+        if not running_jobs:
+            return
+        now = DateTime.now_time()
+        cutoff_time = now - STUCK_PREDICTION_TIMEOUT
+        modified = False
+        for a_job in running_jobs:
+            updated_on = a_job.updated_on
+            if updated_on.tzinfo is None:
+                updated_on = updated_on.replace(tzinfo=timezone.utc)
+            if updated_on > cutoff_time:
+                continue
+            logger.warning(
+                "Prediction job #%d was stuck in %s state (last update: %s); marking as Error",
+                a_job.id,
+                a_job.state,
+                a_job.updated_on,
+            )
+            a_job.state = DBJobStateEnum.Error
+            a_job.progress_msg = "Prediction job stuck (no update)"
+            a_job.updated_on = now
+            modified = True
+        if modified:
+            self.session.commit()
+
     def run_one(self) -> None:
         """
         Pick a single pending job and run it in parallel with active runners, up to MAX_PARALLEL_JOBS.
@@ -334,7 +376,9 @@ class JobsManager(Service):
             if the_job is None:
                 return  # Someone stole our job
             match the_job.state:
-                case DBJobStateEnum.Pending:  # Unexpected, job was not claimed as Starting
+                case (
+                    DBJobStateEnum.Pending
+                ):  # Unexpected, job was not claimed as Starting
                     msg = exit_msg or "Process ended unexpectedly"
                     logger.warning(
                         "Job #%d could not reach Running state: %s",

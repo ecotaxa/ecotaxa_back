@@ -2,6 +2,7 @@
 # This file is part of Ecotaxa, see license.md in the application root directory for license informations.
 # Copyright (C) 2015-2026  Picheral, Colin, Irisson (UPMC-CNRS)
 #
+import time
 from threading import Event, Thread
 from typing import Optional, Union
 
@@ -12,6 +13,7 @@ from helpers.DynamicLogs import get_logger
 logger = get_logger(__name__)
 
 JOB_INTERVAL = 2
+STUCK_PREDICTION_CHECK_INTERVAL = 60
 
 
 class BackgroundWorker:
@@ -49,12 +51,24 @@ class BackgroundWorker:
         except Exception as e:
             logger.exception("Job fail_running_jobs() exception: %s", e)
 
+        last_stuck_check = time.monotonic()
         while not self.stop_event.wait(timeout=interval):
             try:
                 with JobsManager() as sce:
                     sce.run_one()
             except Exception as e:
                 logger.exception("Job run() exception: %s", e)
+
+            now_mono = time.monotonic()
+            if now_mono - last_stuck_check >= STUCK_PREDICTION_CHECK_INTERVAL:
+                last_stuck_check = now_mono
+                try:
+                    with JobsManager() as sce:
+                        sce.fail_stuck_prediction_jobs()
+                except Exception as e:
+                    logger.exception(
+                        "Job fail_stuck_prediction_jobs() exception: %s", e
+                    )
 
         # Exiting thread after being signaled to stop
         JobsManager.wait_runners()
