@@ -15,10 +15,9 @@ from fastapi import HTTPException
 from starlette import status
 
 from API_operations.helpers.JobService import ArgsDict, JobServiceBase
-from BO.Rights import RightsBO
 from BO.technical.TechImport import TechnicalImport
 from DB.Job import JobIDT
-from DB.User import Role, UserIDT
+from DB.User import UserIDT
 from FS.UserFilesDir import UserFilesDirectory
 from helpers.CustomException import UnprocessableEntityException
 from helpers.DynamicLogs import LogsSwitcher, get_logger
@@ -86,7 +85,7 @@ class TechnicalImportService(JobServiceBase):
         return candidate
 
     def run(self, current_user_id: UserIDT) -> JobIDT:
-        RightsBO.user_has_role(self.ro_session, current_user_id, Role.APP_ADMINISTRATOR)
+        self.require_app_admin(current_user_id)
         if not self.config.get_enable_tech_import():
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

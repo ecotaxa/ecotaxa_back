@@ -14,9 +14,7 @@ from typing import List, Optional
 
 from API_operations.helpers.JobService import ArgsDict, JobServiceBase
 from BO.Job import JobBO
-from BO.Rights import RightsBO
 from DB.Job import JobIDT
-from DB.User import Role
 from FS.Unpack import PROGRESS_PREFIX, UnpackStatus, active_stagings
 from FS.Uploads import CLAIM_SUFFIX, get_tus_files_dir, get_tus_info_dir
 from FS.UserFilesDir import UserFilesDirectory, get_unpack_registry_dir
@@ -51,7 +49,7 @@ class FilesCleanupService(JobServiceBase):
 
     def run(self, current_user_id: int, older_than: Optional[int] = None) -> JobIDT:
         """Initial creation."""
-        RightsBO.user_has_role(self.ro_session, current_user_id, Role.APP_ADMINISTRATOR)
+        self.require_app_admin(current_user_id)
         if older_than is not None:
             self.older_than = older_than
         self.create_job(self.JOB_TYPE, current_user_id)

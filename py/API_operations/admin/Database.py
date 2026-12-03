@@ -8,8 +8,7 @@
 from typing import Tuple, List
 
 from API_operations.helpers.Service import Service
-from BO.Rights import RightsBO
-from DB.User import Role, UserIDT
+from DB.User import UserIDT
 from DB.helpers.Direct import text
 from helpers.DynamicLogs import get_logger
 
@@ -28,9 +27,7 @@ class DatabaseService(Service):
         self, current_user_id: UserIDT, query: str
     ) -> Tuple[List[str], List[List]]:
         # Security barrier
-        _user = RightsBO.user_has_role(
-            self.ro_session, current_user_id, Role.APP_ADMINISTRATOR
-        )
+        self.require_app_admin(current_user_id)
         # Pick the read-only session for safety
         res = self.ro_session.execute(text(query))
         header = [a_col for a_col in res.keys()]
