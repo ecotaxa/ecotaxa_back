@@ -12,7 +12,7 @@ from BO.Mappings import ProjectMapping, RemapOp, MAPPED_TABLES, MappedTableTypeT
 from BO.Prediction import DeepFeatures, PredictionCause
 from BO.Project import ProjectBO
 from BO.ProjectPrivilege import ProjectPrivilegeBO
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from DB.Acquisition import Acquisition, AcquisitionIDT
 from DB.Object import ObjectHeader, ObjectFields
 from DB.Project import Project
@@ -51,13 +51,13 @@ class MergeService(Service):
             Run the service, merge the projects.
         :return:
         """
-        # Security check
-        RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, self.prj_id
-        )
-        RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, self.src_prj_id
-        )
+        # Security check: Manage on the destination, then on the source. Both become
+        # recent projects.
+        subject = Subject(current_user_id)
+        for a_prj_id in (self.prj_id, self.src_prj_id):
+            self.rw_acl.enforce(
+                subject, Action.ADMINISTRATE, Resource.project(a_prj_id)
+            )
         # OK
         prj = self.session.get(Project, self.prj_id)
         assert prj is not None
