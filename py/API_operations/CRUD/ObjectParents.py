@@ -16,7 +16,7 @@ from BO.Acquisition import (
 from BO.ColumnUpdate import ColUpdateList
 from BO.Mappings import ProjectMapping
 from BO.Process import EnumeratedProcessSet, ProcessBO
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from BO.Sample import (
     EnumeratedSampleSet,
     SampleBO,
@@ -28,13 +28,49 @@ from BO.Sample import (
 from DB.Acquisition import Acquisition
 from DB.Acquisition import AcquisitionIDT, AcquisitionIDListT
 from DB.Process import ProcessIDT, ProcessIDListT
-from DB.Project import ProjectIDT, ProjectIDListT
+from DB.Project import Project, ProjectIDT, ProjectIDListT
 from DB.Sample import Sample
 from DB.Sample import SampleIDT, SampleIDListT
 from DB.User import UserIDT
 
 
-class SamplesService(Service):
+class _ParentsService(Service):
+    """
+    The access checks shared by the services on the parents of objects.
+    """
+
+    def _read_project(
+        self, current_user_id: Optional[UserIDT], prj_id: ProjectIDT
+    ) -> Project:
+        """
+        Anyone may read an OPEN project, a user one with any privilege on it.
+        For a user, the project becomes a recent one.
+        """
+        project = self.rw_acl.enforce(
+            Subject(current_user_id), Action.READ, Resource.project(prj_id)
+        ).project
+        assert project is not None  # for mypy
+        return project
+
+    def _read_all(
+        self, current_user_id: Optional[UserIDT], project_ids: ProjectIDListT
+    ) -> None:
+        """
+        Read on all the projects, in a constant number of queries: a search can be
+        over many projects (e.g. global map). It is not an access to each project:
+        recent projects are unchanged. No project: nothing to check.
+        """
+        if len(project_ids) == 0:
+            return
+        self.acl.enforce(
+            Subject(current_user_id),
+            Action.READ,
+            Resource.projects(project_ids),
+            update_mru=False,
+        )
+
+
+class SamplesService(_ParentsService):
     """
     Basic CRUD operations on Sample.
         The creation is managed during import.
@@ -49,14 +85,7 @@ class SamplesService(Service):
         assert ret.sample is not None
         assert ret.sample.projid is not None  # TODO: Why need this?
         # Security check
-        if current_user_id is None:
-            project = RightsBO.anonymous_wants(
-                self.ro_session, Action.READ, ret.sample.projid
-            )
-        else:
-            _user, project = RightsBO.user_wants(
-                self.session, current_user_id, Action.READ, ret.sample.projid
-            )
+        project = self._read_project(current_user_id, ret.sample.projid)
         mappings = ProjectMapping().load_from_project(project)
         ret.map_free_columns(mappings.sample_mappings)
         return ret
@@ -73,9 +102,9 @@ class SamplesService(Service):
         # All should be in same project, so far
         assert len(prj_ids) == 1, "Too many or no projects for samples: %s" % sample_ids
         prj_id = prj_ids[0]
-        _user, project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, prj_id
-        )
+        project = self.rw_acl.enforce(
+            Subject(current_user_id), Action.ADMINISTRATE, Resource.project(prj_id)
+        ).project
         assert project  # for mypy
         return sample_set.apply_on_all(project, updates)
 
@@ -85,12 +114,8 @@ class SamplesService(Service):
         project_ids: ProjectIDListT,
         orig_id_pattern: str,
     ) -> List[Sample]:
-        # Security check, in a constant number of queries: a search can be over many projects
-        # (e.g. global map). It is not an access to each project: recent projects are unchanged.
-        if current_user_id is None:
-            RightsBO.anonymous_wants_read_all(self.ro_session, project_ids)
-        else:
-            RightsBO.user_wants_read_all(self.session, current_user_id, project_ids)
+        # Security check, recent projects unchanged
+        self._read_all(current_user_id, project_ids)
         sample_set = DescribedSampleSet(self.ro_session, project_ids, orig_id_pattern)
         # mappings = ProjectMapping().load_from_project(project)
         # ret.map_free_columns(mappings.sample_mappings)
@@ -108,11 +133,8 @@ class SamplesService(Service):
         cell_size: float,
         own_ids: Sequence[int] = (),
     ) -> List[SampleMapPoint]:
-        # Same security check as search: many projects, constant number of queries, recent projects unchanged
-        if current_user_id is None:
-            RightsBO.anonymous_wants_read_all(self.ro_session, project_ids)
-        else:
-            RightsBO.user_wants_read_all(self.session, current_user_id, project_ids)
+        # Same security check as search
+        self._read_all(current_user_id, project_ids)
         points = SampleMapPoints(
             self.ro_session, project_ids, north, south, west, east, own_ids
         )
@@ -124,28 +146,12 @@ class SamplesService(Service):
         # Get project IDs for the samples and verify rights
         sample_set = EnumeratedSampleSet(self.ro_session, sample_ids)
         project_ids = sample_set.get_projects_ids()
-        # Security check
-        if current_user_id is None:
-            [
-                RightsBO.anonymous_wants(self.ro_session, Action.READ, project_id)
-                for project_id in project_ids
-            ]
-        else:
-            # Stats are not an access to each project: keep recent projects
-            [
-                RightsBO.user_wants(
-                    self.session,
-                    current_user_id,
-                    Action.READ,
-                    project_id,
-                    update_preference=False,
-                )
-                for project_id in project_ids
-            ]
+        # Security check. Stats are not an access to each project: keep recent projects
+        self._read_all(current_user_id, project_ids)
         return sample_set.read_taxo_stats()
 
 
-class AcquisitionsService(Service):
+class AcquisitionsService(_ParentsService):
     """
     Basic CRUD operations on Acquisition.
         The creation is managed during import.
@@ -159,14 +165,7 @@ class AcquisitionsService(Service):
             return None
         assert ret.acquis is not None
         # Security check
-        if current_user_id is None:
-            project = RightsBO.anonymous_wants(
-                self.ro_session, Action.READ, ret.acquis.sample.projid
-            )
-        else:
-            _user, project = RightsBO.user_wants(
-                self.session, current_user_id, Action.READ, ret.acquis.sample.projid
-            )
+        project = self._read_project(current_user_id, ret.acquis.sample.projid)
         mappings = ProjectMapping().load_from_project(project)
         ret.map_free_columns(mappings.acquisition_mappings)
         return ret
@@ -185,9 +184,9 @@ class AcquisitionsService(Service):
             "Too many or no projects for acquisitions: %s" % acquisition_ids
         )
         prj_id = prj_ids[0]
-        _user, project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, prj_id
-        )
+        project = self.rw_acl.enforce(
+            Subject(current_user_id), Action.ADMINISTRATE, Resource.project(prj_id)
+        ).project
         assert project  # for mypy
         return acquisition_set.apply_on_all(project, updates)
 
@@ -195,19 +194,14 @@ class AcquisitionsService(Service):
         self, current_user_id: Optional[UserIDT], project_id: ProjectIDT
     ) -> List[Acquisition]:
         # Security check
-        if current_user_id is None:
-            project = RightsBO.anonymous_wants(self.ro_session, Action.READ, project_id)
-        else:
-            _user, project = RightsBO.user_wants(
-                self.session, current_user_id, Action.READ, project_id
-            )
+        self._read_project(current_user_id, project_id)
         acquisition_set = DescribedAcquisitionSet(self.ro_session, project_id)
         # mappings = ProjectMapping().load_from_project(project)
         # ret.map_free_columns(mappings.sample_mappings)
         return list(acquisition_set.list())
 
 
-class ProcessesService(Service):
+class ProcessesService(_ParentsService):
     """
     Basic CRUD operations on Process.
         The creation is managed during import.
@@ -221,17 +215,9 @@ class ProcessesService(Service):
             return None
         assert ret.process is not None
         # Security check
-        if current_user_id is None:
-            project = RightsBO.anonymous_wants(
-                self.ro_session, Action.READ, ret.process.acquisition.sample.projid
-            )
-        else:
-            _user, project = RightsBO.user_wants(
-                self.session,
-                current_user_id,
-                Action.READ,
-                ret.process.acquisition.sample.projid,
-            )
+        project = self._read_project(
+            current_user_id, ret.process.acquisition.sample.projid
+        )
         mappings = ProjectMapping().load_from_project(project)
         ret.map_free_columns(mappings.process_mappings)
         return ret
@@ -247,8 +233,8 @@ class ProcessesService(Service):
             "Too many or no projects for processes: %s" % process_ids
         )
         prj_id = prj_ids[0]
-        _user, project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, prj_id
-        )
+        project = self.rw_acl.enforce(
+            Subject(current_user_id), Action.ADMINISTRATE, Resource.project(prj_id)
+        ).project
         assert project  # for mypy
         return process_set.apply_on_all(project, updates)
