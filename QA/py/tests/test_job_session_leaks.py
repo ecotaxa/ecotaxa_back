@@ -10,7 +10,8 @@ from sqlalchemy import select
 from API_operations.CRUD.Jobs import JobCRUDService
 from API_operations.helpers.Service import Service
 from BO.Job import JobBO
-from BO.Rights import NOT_AUTHORIZED, NOT_FOUND
+from BO.AccessControl import AccessDenied
+from BO.Rights import NOT_FOUND
 from DB.Job import DBJobStateEnum, Job
 from tests.credentials import ADMIN_USER_ID, CREATOR_USER_ID, ORDINARY_USER_USER_ID
 from tests.jobs import clear_all_jobs
@@ -77,7 +78,7 @@ def test_query_for_update_unauthorized_does_not_lock_or_leak_session(database):
     job_id = _create_test_job(ADMIN_USER_ID, state=DBJobStateEnum.Error)
 
     with JobCRUDService() as sce:
-        with pytest.raises(AssertionError, match=NOT_AUTHORIZED):
+        with pytest.raises(AccessDenied):
             sce.restart(ORDINARY_USER_USER_ID, job_id)
 
         # Must not have dirtied the RW session or acquired a FOR UPDATE lock
