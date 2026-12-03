@@ -10,7 +10,7 @@ from sqlalchemy import exists
 
 from API_models.crud import OrganizationModel
 from BO.Collection import CollectionBO, CollectionIDListT
-from BO.Rights import RightsBO, NOT_AUTHORIZED, NOT_FOUND
+from BO.Rights import NOT_AUTHORIZED, NOT_FOUND
 from DB.Collection import CollectionOrgaRole, CollectionUserRole
 from DB.User import (
     Organization,
@@ -93,9 +93,7 @@ class OrganizationService(Service):
     ) -> OrganizationIDT:
         # Must be a valid user, e.g. choosing one's organization in one's profile, or creating an account
         if current_user_id is not None:
-            current_user: User = RightsBO.get_user_throw(
-                self.ro_session, current_user_id
-            )
+            current_user: User = self.active_user(current_user_id)
             creator_email = current_user.email.lower()
             is_limited = not current_user.is_manager()
         else:
@@ -138,7 +136,7 @@ class OrganizationService(Service):
         """
         Update an organization, who can be any organization of one of my collections if I'm an app manager.
         """
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         self._is_manager_throw(current_user)
         self._can_manage_organization_throw(current_user, organization)
         org_to_update: Optional[Organization] = self.session.get(
@@ -250,7 +248,7 @@ class OrganizationService(Service):
         Needs a logged user, or the registration token of an unlogged user creating an account.
         """
         if current_user_id is not None:
-            RightsBO.get_user_throw(self.ro_session, current_user_id)
+            self.active_user(current_user_id)
         else:
             self._is_registering_throw(token)
         return EDMOFetcher.search(name_part)
@@ -300,7 +298,7 @@ class OrganizationService(Service):
         List all organizations, or some of them by their ids, if requester is manager.
         """
         # TODO use fields params
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         self._is_manager_throw(current_user)
         ret = []
         # for faster display in test
