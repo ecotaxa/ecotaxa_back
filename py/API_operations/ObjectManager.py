@@ -25,6 +25,7 @@ from BO.ObjectSet import (
 )
 from BO.Project import ProjectBO, ChangeTypeT
 from BO.ReClassifyLog import ReClassificationBO
+from BO.AccessControl import Resource, Subject
 from BO.Rights import RightsBO, Action
 from BO.Taxonomy import TaxonomyBO, ClassifSetInfoT
 from BO.Training import TrainingBO, PredictionBO
@@ -38,7 +39,7 @@ from DB.Object import (
     CLASSIF_QUALS,
     ObjectHeader,
 )
-from DB.Project import ProjectIDT, Project
+from DB.Project import ProjectIDT, ProjectIDListT, Project
 from DB.User import UserIDT
 from DB.helpers import Result, SQL
 from DB.helpers.Direct import text
@@ -247,6 +248,21 @@ class ObjectManager(Service):
             else:
                 receiving_clause.add_expr(a_val)
 
+    def _enforce_on_projects(
+        self, current_user_id: UserIDT, action: Action, prj_ids: ProjectIDListT
+    ) -> None:
+        """
+        The user may do the action on all the projects of an object set, the first
+        refused one gives the answer. They become the user's recent projects, as
+        with the per-project checks this replaces.
+        No project (no object found): nothing to check.
+        """
+        if len(prj_ids) == 0:
+            return
+        self.rw_acl.enforce(
+            Subject(current_user_id), action, Resource.projects(prj_ids)
+        )
+
     def get_prediction_infos(
         self, current_user_id: UserIDT, object_ids: ObjectIDListT
     ) -> PredictionInfoRsp:
@@ -257,8 +273,7 @@ class ObjectManager(Service):
         obj_set = EnumeratedObjectSet(self.ro_session, object_ids)
         # Get project IDs for the objects and verify rights
         prj_ids = obj_set.get_projects_ids()
-        for a_prj_id in prj_ids:
-            RightsBO.user_wants(self.session, current_user_id, Action.READ, a_prj_id)
+        self._enforce_on_projects(current_user_id, Action.READ, prj_ids)
         infos = PredictionBO(self.session, obj_set.object_ids).get_prediction_infos()
         return PredictionInfoRsp(result=infos)
 
@@ -272,8 +287,7 @@ class ObjectManager(Service):
         obj_set = EnumeratedObjectSet(self.ro_session, object_ids)
         # Get project IDs for the objects and verify rights
         prj_ids = obj_set.get_projects_ids()
-        for a_prj_id in prj_ids:
-            RightsBO.user_wants(self.session, current_user_id, Action.READ, a_prj_id)
+        self._enforce_on_projects(current_user_id, Action.READ, prj_ids)
 
         sql = """
     SELECT obh.objid, acq.acquisid, sam.sampleid, sam.projid
@@ -382,10 +396,7 @@ class ObjectManager(Service):
         obj_set = EnumeratedObjectSet(self.session, object_ids)
         # Get project IDs for the objects and verify rights
         prj_ids = obj_set.get_projects_ids()
-        for a_prj_id in prj_ids:
-            RightsBO.user_wants(
-                self.session, current_user_id, Action.ADMINISTRATE, a_prj_id
-            )
+        self._enforce_on_projects(current_user_id, Action.ADMINISTRATE, prj_ids)
 
         # Prepare & start a remover thread that will run in // with DB queries
         with VaultRemover(self.config, logger) as remover:

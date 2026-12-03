@@ -39,7 +39,7 @@ from BO.ObjectSetQueryPlus import (
     ObjectSetQueryPlus,
 )
 from BO.Project import ProjectBO, ProjectTaxoStats, ProjectIDListT
-from BO.ProjectSet import PermissionConsistentProjectSet
+from BO.AccessControl import Action, Resource, Subject
 from BO.ProjectVars import REQUIRED_VARS_PER_QUANTITY, QUANTITY_NAMES
 from BO.Sample import SampleBO, SampleAggregForTaxon
 from BO.TaxoRecast import TaxoRecastBO
@@ -249,9 +249,11 @@ class DarwinCoreExport(JobServiceBase):
         """
         project_ids = [a_project.projid for a_project in self.collection.projects]
         logger.info("---------- verify collection permission -----------")
-        PermissionConsistentProjectSet(
-            self.session, project_ids
-        ).can_be_administered_by(self.current_user_id)
+        self.rw_acl.enforce(
+            Subject(self.current_user_id),
+            Action.ADMINISTRATE,
+            Resource.projects(project_ids),
+        )
         logger.info("---------- verify collection access -----------")
         if self.the_collection.is_private:
             detail = (

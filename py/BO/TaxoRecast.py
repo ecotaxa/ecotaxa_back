@@ -11,8 +11,8 @@ from typing import Tuple, Union, Optional, List
 from sqlalchemy.orm import Session
 
 from BO.Collection import CollectionIDT
-from BO.ProjectSet import PermissionConsistentProjectSet
-from BO.Rights import NOT_FOUND, Action
+from BO.AccessControl import AccessControl, Action, Resource, Subject
+from BO.Rights import NOT_FOUND
 from BO.Taxonomy import TaxonBO, WoRMSBO
 from DB.Collection import CollectionProject
 from DB.Project import Project, ProjectIDT
@@ -55,11 +55,12 @@ class TaxoRecastBO(object):
             action = Action.ADMINISTRATE
         else:
             action = Action.READ
-        PermissionConsistentProjectSet(
-            session,
-            project_ids,
-        ).can_be_administered_by(
-            current_user_id, update_preference=False, action=action
+        # Every project of the target, without touching the recent projects
+        AccessControl(session).enforce(
+            Subject(current_user_id),
+            action,
+            Resource.projects(project_ids),
+            update_mru=False,
         )
         qry = session.query(TaxoRecast)
         qry = qry.filter(TaxoRecast.operation == operation.value)

@@ -18,10 +18,8 @@ from API_models.filters import ProjectFiltersDict
 from BO.Classification import ClassifIDListT, ClassifIDT
 from BO.Object import ObjectBO
 from BO.ObjectSet import DescribedObjectSet
-from BO.Rights import RightsBO, Action
 from DB.Object import ObjectIDListT
 from DB.Project import ProjectIDListT, Project
-from DB.User import UserIDT
 from DB.helpers import Session, Result, SQL
 from DB.helpers.Direct import text
 from DB.helpers.ORM import any_
@@ -320,29 +318,3 @@ class LimitedInCategoriesProjectSet(FeatureConsistentProjectSet):
             return self._add_category_filter(sql)
         return sql
 
-
-class PermissionConsistentProjectSet(object):
-    """
-    A list of projects which can be tested, permission-speaking, against a user.
-    """
-
-    def __init__(self, session: Session, prj_ids: ProjectIDListT):
-        assert len(prj_ids) > 0, "Empty project set"
-        self.session = session
-        self.prj_ids = prj_ids
-
-    def can_be_administered_by(
-        self,
-        user_id: UserIDT,
-        update_preference: Optional[bool] = True,
-        action: Action = Action.ADMINISTRATE,
-    ):
-        """We just expect an Exception thrown (or not)"""
-        for a_prj_id in self.prj_ids:
-            RightsBO.user_wants(
-                self.session,
-                user_id,
-                action,
-                a_prj_id,
-                update_preference=update_preference,
-            )
