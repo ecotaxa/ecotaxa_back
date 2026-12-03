@@ -208,6 +208,9 @@ class SubjectFacts:
 
 def decide_project(facts: SubjectFacts, access: str, action: ActionT) -> bool:
     """Pure policy decision for a single project. No I/O."""
+    if not facts.is_anonymous and not facts.is_active:
+        # A token without an active account: refused, even where anyone may go
+        return False
     if facts.is_app_admin:
         return True
     req = required_for(access, action)
@@ -442,6 +445,10 @@ class AccessControl:
         prj_ids = self._project_ids(resource)
         assert prj_ids, "Empty project set"
         usr = subject.user(self.session)
+        if subject.user_id is not None and usr is None:
+            # Subject first: a token whose account is missing or not active is refused
+            # before any project is looked up, existing or not (RightsBO.get_user_throw)
+            return Decision(False, reason=NOT_AUTHORIZED)
         # A constant number of queries whatever the size of the set (e.g. the global map).
         # A single project comes from the session's identity map when already loaded.
         # Several projects: only their access level is read, not full rows, and
@@ -469,7 +476,10 @@ class AccessControl:
         for prj_id in prj_ids:
             access = accesses.get(prj_id)
             if access is None:
-                return Decision(False, user=usr, project=None, reason=NOT_FOUND)
+                # Only an active user learns that a project does not exist; an
+                # anonymous caller gets the same refusal as for an existing one
+                reason = NOT_FOUND if usr is not None else NOT_AUTHORIZED
+                return Decision(False, user=usr, project=None, reason=reason)
             privs = privs_by_prj.get(prj_id, set())
             facts = subject.facts(self.session, project_privileges=privs)
             allowed = decide_project(facts, access, action)

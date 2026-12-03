@@ -79,15 +79,15 @@ def test_disagreement_is_logged_and_the_old_answer_kept(
     assert rsp.status_code == status.HTTP_200_OK
 
 
-def test_known_difference_missing_project_for_anonymous(fastapi, shadow_log):
-    # old: "Not authorized" for any missing project, new: "Not found"
+def test_missing_project_for_anonymous_agrees(fastapi, shadow_log):
+    # both "Not authorized": an anonymous caller does not learn whether a project exists
     with ProjectsService() as sce:
         with pytest.raises(AssertionError, match="Not authorized"):
             RightsBO.anonymous_wants(sce.session, Action.READ, 999999)
-    assert _shadow_lines(shadow_log) == [
-        "ACCESS SHADOW diff: anonymous_wants user=None action=READ "
-        "resource=project[999999] old=Not authorized new=Not found"
-    ]
+        with pytest.raises(AssertionError, match="Not authorized"):
+            RightsBO.anonymous_wants_read_all(sce.session, [999999])
+    assert _shadow_lines(shadow_log) == []
+    assert _shadow_lines(shadow_log, "error") == []
 
 
 def test_shadow_errors_never_change_the_answer(fastapi, shadow_log, monkeypatch):
@@ -166,8 +166,8 @@ def test_global_actions_agree_with_rights_for_every_user(fastapi):
 
 # -- cases found on a real database by shadow_compare.py, not reached by the probe ----------
 # A non-active subject (inactive / blocked / pending account, or an id with no account)
-# still holding a valid token. RightsBO.get_user_throw refuses it first, whatever the
-# project; AccessControl decides on the project first.
+# still holding a valid token is refused first, whatever the project, by RightsBO
+# (get_user_throw) and by AccessControl (subject checked before the project).
 NON_ACTIVE = [
     UserStatus.inactive.value,
     UserStatus.blocked.value,
@@ -204,10 +204,8 @@ def _grant(user_id, prj_id, privilege):
 
 
 @pytest.mark.parametrize("non_active_user", NON_ACTIVE, indirect=True)
-def test_known_difference_non_active_user_reads_open_project(
-    fastapi, shadow_log, non_active_user
-):
-    # old: refused (no active user), new: allowed, an OPEN project being readable by anyone
+def test_non_active_user_refused_on_open_project(fastapi, shadow_log, non_active_user):
+    # Subject first: refused even where anyone may read, by both
     prj_id = create_project(ADMIN_USER_ID, "Shadow non active OPEN", access="2")
     with ProjectsService() as sce:
         with pytest.raises(AssertionError, match="Not authorized"):
@@ -216,19 +214,13 @@ def test_known_difference_non_active_user_reads_open_project(
             )
         with pytest.raises(AssertionError, match="Not authorized"):
             RightsBO.user_wants_read_all(sce.session, non_active_user, [prj_id])
-    assert _shadow_lines(shadow_log) == [
-        "ACCESS SHADOW diff: user_wants user=%d action=READ resource=project[%d] "
-        "old=Not authorized new=allow" % (non_active_user, prj_id),
-        "ACCESS SHADOW diff: user_wants_read_all user=%d action=READ resource=projects[%d] "
-        "old=Not authorized new=allow" % (non_active_user, prj_id),
-    ]
+    assert _shadow_lines(shadow_log) == []
+    assert _shadow_lines(shadow_log, "error") == []
 
 
 @pytest.mark.parametrize("non_active_user", NON_ACTIVE, indirect=True)
-def test_known_difference_non_active_user_missing_project(
-    fastapi, shadow_log, non_active_user
-):
-    # old: "Not authorized" (user checked first), new: "Not found" (project checked first)
+def test_non_active_user_refused_before_missing_project(fastapi, shadow_log, non_active_user):
+    # Subject first: "Not authorized", not "Not found", by both
     with ProjectsService() as sce:
         with pytest.raises(AssertionError, match="Not authorized"):
             RightsBO.user_wants(
@@ -238,12 +230,20 @@ def test_known_difference_non_active_user_missing_project(
             RightsBO.user_wants_export(
                 sce.session, non_active_user, Action.ADMINISTRATE, MISSING_PRJ, update_preference=False
             )
-    assert _shadow_lines(shadow_log) == [
-        "ACCESS SHADOW diff: user_wants user=%d action=ANNOTATE resource=project[%d] "
-        "old=Not authorized new=Not found" % (non_active_user, MISSING_PRJ),
-        "ACCESS SHADOW diff: user_wants_export user=%d action=EXPORT_FULL resource=project[%d] "
-        "old=Not authorized new=Not found" % (non_active_user, MISSING_PRJ),
-    ]
+        with pytest.raises(AssertionError, match="Not authorized"):
+            RightsBO.user_wants_read_all(sce.session, non_active_user, [MISSING_PRJ])
+    assert _shadow_lines(shadow_log) == []
+    assert _shadow_lines(shadow_log, "error") == []
+
+
+def test_active_user_learns_a_project_is_missing(fastapi, shadow_log):
+    # an active user is told "Not found", by both
+    with ProjectsService() as sce:
+        with pytest.raises(AssertionError, match="Not found"):
+            RightsBO.user_wants(
+                sce.session, ORDINARY_USER_USER_ID, Action.READ, MISSING_PRJ, update_preference=False
+            )
+    assert _shadow_lines(shadow_log) == []
 
 
 @pytest.mark.parametrize("non_active_user", NON_ACTIVE[:3], indirect=True)

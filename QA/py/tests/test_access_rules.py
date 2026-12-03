@@ -236,7 +236,7 @@ _SUBJECT_FACTS = {
 # action -> subject -> allowed on PRIVATE PUBLIC OPEN (1 allowed, 0 refused)
 PROJECT_TRUTH = {
     ACT_READ: {
-        "anon": "001", "inactive": "001", "user:none": "011", "user:View": "111",
+        "anon": "001", "inactive": "000", "user:none": "011", "user:View": "111",
         "user:Annotate": "111", "user:Manage": "111", "uadm:none": "011", "admin": "111",
     },
     ACT_ANNOTATE: {
