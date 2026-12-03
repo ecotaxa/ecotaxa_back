@@ -9,10 +9,10 @@ import json
 from typing import Dict, List, Any, Final
 
 from BO.Classification import ClassifIDT
-from BO.Rights import RightsBO
+from BO.AccessControl import Action, Resource, Subject
 from BO.Taxonomy import TaxonomyBO
 from DB.Taxonomy import Taxonomy
-from DB.User import UserIDT
+from DB.User import User, UserIDT
 from DB.helpers.ORM import Session
 from helpers import DateTime
 from helpers.AppConfig import Config
@@ -46,8 +46,7 @@ class CentralTaxonomyService(Service):
 
     def add_taxon(self, current_user_id: UserIDT, taxon_params: Dict) -> Any:
         # Security barrier, user must be admin or manager in any project
-        #                            creation_datetime: str, =
-        _user = RightsBO.user_can_add_taxonomy(self.ro_session, current_user_id)
+        self._can_add_taxon(current_user_id)
         # Amend params
         taxon_params["creation_datetime"] = DateTime.now_time().strftime(
             "%Y-%m-%d %H:%M:%S"
@@ -55,6 +54,16 @@ class CentralTaxonomyService(Service):
         taxon_params["taxostatus"] = "N"
         ret = self.client.call("/settaxon/", taxon_params)
         return ret.json()
+
+    def _can_add_taxon(self, current_user_id: UserIDT) -> User:
+        """
+        An app admin, or a manager of any project, may add a taxon. Else AccessDenied.
+        """
+        current_user = self.acl.enforce(
+            Subject(current_user_id), Action.CREATE_TAXON, Resource.global_()
+        ).user
+        assert current_user is not None  # for mypy
+        return current_user
 
     def search_worms_name(self, name: str) -> List[Dict]:
         ret = self.client.call("/wormstaxon/%s" % name, {}, "get")
@@ -66,7 +75,7 @@ class CentralTaxonomyService(Service):
         aphia_id: int,
         current_user_id: UserIDT,
     ) -> Any:
-        current_user = RightsBO.user_can_add_taxonomy(self.ro_session, current_user_id)
+        current_user = self._can_add_taxon(current_user_id)
         taxon = {"aphia_id": aphia_id, "creator_email": current_user.email}
         ret = self.client.call("/addwormstaxon/", taxon)
         return ret.json()
