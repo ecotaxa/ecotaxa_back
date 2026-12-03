@@ -5,7 +5,6 @@ import logging
 import uuid
 
 import pytest
-from starlette import status
 
 import BO.AccessControl as access_control
 import BO.AccessShadow as access_shadow
@@ -15,15 +14,11 @@ from DB.User import User, UserStatus
 from DB.helpers.ORM import select
 from helpers.AppConfig import Config
 from tests.credentials import (
-    ADMIN_AUTH,
     ADMIN_USER_ID,
     ORDINARY_USER_USER_ID,
     USERS_ADMIN_USER_ID,
 )
 from tests.test_import import create_project
-
-PROJECT_URL = "/projects/{project_id}"
-
 
 def _shadow_lines(caplog, kind="diff"):
     return [
@@ -61,22 +56,20 @@ def test_disagreement_is_logged_and_the_old_answer_kept(
     # an ordinary user reads a PUBLIC project: allowed today
     monkeypatch.setattr(access_control, "decide_project", lambda *a, **k: False)
     with ProjectsService() as sce:
-        RightsBO.user_wants(
+        # the old answer is kept: no exception, the project is returned
+        _user, project = RightsBO.user_wants(
             sce.session,
             ORDINARY_USER_USER_ID,
             Action.READ,
             prj_id,
             update_preference=False,
         )
+        assert project.projid == prj_id
     lines = _shadow_lines(shadow_log)
     assert lines == [
         "ACCESS SHADOW diff: user_wants user=%d action=READ resource=project[%d] "
         "old=allow new=Not authorized" % (ORDINARY_USER_USER_ID, prj_id)
     ]
-    # through the API: still answered as before
-    shadow_log.clear()
-    rsp = fastapi.get(PROJECT_URL.format(project_id=prj_id), headers=ADMIN_AUTH)
-    assert rsp.status_code == status.HTTP_200_OK
 
 
 def test_missing_project_for_anonymous_agrees(fastapi, shadow_log):

@@ -25,8 +25,7 @@ from BO.ObjectSet import (
 )
 from BO.Project import ProjectBO, ChangeTypeT
 from BO.ReClassifyLog import ReClassificationBO
-from BO.AccessControl import Resource, Subject
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from BO.Taxonomy import TaxonomyBO, ClassifSetInfoT
 from BO.Training import TrainingBO, PredictionBO
 from DB.CNNFeatureVector import ObjectCNNFeatureVector
@@ -84,16 +83,7 @@ class ObjectManager(Service):
         img_order selects the nth image (by increasing imgrank) returned for each object.
         """
         # Security check
-        if current_user_id is None:
-            prj = RightsBO.anonymous_wants(self.ro_session, Action.READ, proj_id)
-            # Anonymous can only see validated objects
-            filters["statusfilter"] = "V"
-            user_id = -1
-        else:
-            user, prj = RightsBO.user_wants(
-                self.session, current_user_id, Action.READ, proj_id
-            )
-            user_id = user.id
+        prj, user_id = self._read_project(current_user_id, proj_id, filters)
 
         sim_search_seed = None
         if order_field is not None and (
@@ -248,6 +238,36 @@ class ObjectManager(Service):
             else:
                 receiving_clause.add_expr(a_val)
 
+    def _read_project(
+        self,
+        current_user_id: Optional[UserIDT],
+        proj_id: ProjectIDT,
+        filters: ProjectFiltersDict,
+    ) -> Tuple[Project, int]:
+        """
+        READ on the project, which becomes a recent one for a user. Returns it with the
+        caller's id, -1 for anonymous, who can only see validated objects (the filters
+        are amended).
+        """
+        project = self._enforce_on_project(current_user_id, Action.READ, proj_id)
+        if current_user_id is None:
+            # noinspection PyTypeHints
+            filters["statusfilter"] = "V"
+            return project, -1
+        return project, current_user_id
+
+    def _enforce_on_project(
+        self, current_user_id: Optional[UserIDT], action: Action, proj_id: ProjectIDT
+    ) -> Project:
+        """
+        The action on the project, which becomes a recent one for a user.
+        """
+        project = self.rw_acl.enforce(
+            Subject(current_user_id), action, Resource.project(proj_id)
+        ).project
+        assert project is not None  # for mypy
+        return project
+
     def _enforce_on_projects(
         self, current_user_id: UserIDT, action: Action, prj_ids: ProjectIDListT
     ) -> None:
@@ -322,19 +342,7 @@ class ObjectManager(Service):
         only_total is set.
         """
         # Security check
-        prj: Project
-        if current_user_id is None:
-            prj = RightsBO.anonymous_wants(self.session, Action.READ, proj_id)
-            # Anonymous can only see validated objects
-            # TODO: Dup code
-            # noinspection PyTypeHints
-            filters["statusfilter"] = "V"
-            user_id = -1
-        else:
-            user, prj = RightsBO.user_wants(
-                self.session, current_user_id, Action.READ, proj_id
-            )
-            user_id = user.id
+        prj, user_id = self._read_project(current_user_id, proj_id, filters)
 
         # Prepare a where clause and parameters from filter
         object_set: DescribedObjectSet = DescribedObjectSet(
@@ -422,8 +430,8 @@ class ObjectManager(Service):
         current classification and a conventional score.
         """
         # Security check
-        _user, project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, proj_id
+        project = self._enforce_on_project(
+            current_user_id, Action.ADMINISTRATE, proj_id
         )
 
         impacted_objs = [r[0] for r in self.query(current_user_id, proj_id, filters)[0]]
@@ -456,10 +464,7 @@ class ObjectManager(Service):
         # All should be in same project, so far
         assert len(prj_ids) == 1, "Too many or no projects for objects: %s" % target_ids
         prj_id = prj_ids[0]
-        _user, project = RightsBO.user_wants(
-            self.session, current_user_id, action, prj_id
-        )
-        assert project  # for mypy
+        project = self._enforce_on_project(current_user_id, action, prj_id)
         return object_set, project
 
     def update_set(
@@ -488,7 +493,7 @@ class ObjectManager(Service):
         Revert to classification history the given set, if dry_run then only simulate.
         """
         # Security check
-        RightsBO.user_wants(self.session, current_user_id, Action.ADMINISTRATE, proj_id)
+        self._enforce_on_project(current_user_id, Action.ADMINISTRATE, proj_id)
 
         # Get target objects
         impacted_objs = [r[0] for r in self.query(current_user_id, proj_id, filters)[0]]
@@ -534,9 +539,7 @@ class ObjectManager(Service):
         This can be used to, e.g. move to another taxonomy system.
         """
         # Security check
-        user, project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ANNOTATE, proj_id
-        )
+        project = self._enforce_on_project(current_user_id, Action.ANNOTATE, proj_id)
 
         # Force the use case 'global search & replace a single category with another'
         filter_set = ObjectSetFilter(self.ro_session, filters)
