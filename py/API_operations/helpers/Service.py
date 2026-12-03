@@ -223,6 +223,19 @@ class Service(BaseService, ContextManager):
         assert current_user is not None  # for mypy
         return current_user
 
+    def require_app_admin(self, current_user_id: Optional[int]) -> "User":
+        """
+        The caller's account if an active application administrator, else
+        AccessDenied (403).
+        """
+        from BO.AccessControl import Action, Resource, Subject
+
+        current_user = self.acl.enforce(
+            Subject(current_user_id), Action.ADMINISTRATE_APP, Resource.global_()
+        ).user
+        assert current_user is not None  # for mypy
+        return current_user
+
     def read_project(self, current_user_id: Optional[int], prj_id: int) -> "Project":
         """
         READ on the project, for anonymous and logged-in callers alike, else

@@ -12,13 +12,12 @@ from typing import Optional, Set
 from sqlalchemy import and_
 
 from API_operations.helpers.Service import Service
-from BO.Rights import RightsBO
 from DB.Acquisition import Acquisition
 from DB.Image import Image, ImageFile, ImageFileStateEnum
 from DB.Object import ObjectHeader
 from DB.Project import ProjectIDT, Project
 from DB.Sample import Sample
-from DB.User import Role, UserIDT
+from DB.User import UserIDT
 from DB.helpers import SQL
 from DB.helpers.ORM import aliased
 from FS.Vault import Vault
@@ -48,9 +47,7 @@ class ImageManagerService(Service):
         """
         Pick some images without checksum and compute it.
         """
-        _user = RightsBO.user_has_role(
-            self.ro_session, current_user_id, Role.APP_ADMINISTRATOR
-        )
+        self.require_app_admin(current_user_id)
         qry = self.ro_session.query(Image.imgid, Image.orig_file_name)
         if prj_id is not None:
             # Find missing images in a project
@@ -135,9 +132,7 @@ class ImageManagerService(Service):
         """
         Simplest duplication pattern. Inside the same object there are several identical images.
         """
-        _user = RightsBO.user_has_role(
-            self.ro_session, current_user_id, Role.APP_ADMINISTRATOR
-        )
+        self.require_app_admin(current_user_id)
         orig_img = aliased(Image, name="orig")
         orig_file = aliased(ImageFile, name="orig_file")
         qry = self.session.query(
