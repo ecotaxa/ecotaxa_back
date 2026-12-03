@@ -13,7 +13,7 @@ from fastapi import HTTPException, status
 from fastapi import UploadFile
 
 from API_models.filesystem import DirectoryEntryModel, DirectoryModel
-from BO.Rights import RightsBO, NOT_AUTHORIZED
+from BO.Rights import NOT_AUTHORIZED
 from BO.User import UserIDT
 from DB.User import User
 from FS.CommonDir import CommonFolder
@@ -76,7 +76,7 @@ class UserFilesFolderService(Service):
         Add a file into current user's folder or subpath if a path is provided.
         TODO: Quotas
         """
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         assert file.filename is not None, "No filename in store def"
         file_name = self._sanitize_filename_throw(file.filename)
         if path is not None:
@@ -98,7 +98,7 @@ class UserFilesFolderService(Service):
         # Leading / implies root directory
         if sub_path == "":
             sub_path = "/"
-        _: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        _: User = self.active_user(current_user_id)
         sub_path = self._can_use_dir_throw(sub_path)
         # The content of an archive extraction in progress is not final, don't show it
         if any(a_part.startswith(PROGRESS_PREFIX) for a_part in sub_path.split(ospath.sep)):
@@ -136,7 +136,7 @@ class UserFilesFolderService(Service):
         """
         Create a new folder.
         """
-        _: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        _: User = self.active_user(current_user_id)
         # Leading / implies root directory
         dest_path = self._not_in_progress_throw(
             self._can_use_dir_throw(source_path, exclude_path=["/"])
@@ -157,7 +157,7 @@ class UserFilesFolderService(Service):
         Remove a file or folder - return True if moved to trash, False if definitely deleted
         """
         # Leading / implies root directory
-        _: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        _: User = self.active_user(current_user_id)
         source_path = self._not_in_progress_throw(
             self._can_use_dir_throw(source_path, exclude_path=["/"])
         )
@@ -174,7 +174,7 @@ class UserFilesFolderService(Service):
         Move - or rename - file or folder
         """
         # Leading / implies root directory
-        _: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        _: User = self.active_user(current_user_id)
         source_path = self._not_in_progress_throw(self._can_use_dir_throw(source_path))
         dest_path = self._not_in_progress_throw(self._can_use_dir_throw(dest_path))
         folder = UserFilesDirectory(current_user_id)
