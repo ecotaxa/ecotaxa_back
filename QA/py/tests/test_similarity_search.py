@@ -161,3 +161,36 @@ def test_similarity_search_refused(fastapi):
     assert rsp.status_code == status.HTTP_403_FORBIDDEN
     rsp = fastapi.post(url, headers=USER_AUTH, json={})
     assert rsp.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_similarity_search_enqueues_prediction(fastapi):
+    from tests.jobs import clear_all_jobs, get_pending_prediction_jobs
+
+    prj_id = do_test_import(fastapi, "Test SimSearch Enqueue Prediction")
+    obj_ids = _prj_query(fastapi, ADMIN_AUTH, prj_id)
+    target_id = obj_ids[0]
+
+    try:
+        # Configure cnn_network_id on the project
+        rsp = fastapi.patch(
+            f"/projects/{prj_id}",
+            headers=ADMIN_AUTH,
+            json={"cnn_network_id": "zooscan2026"},
+        )
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        clear_all_jobs()
+
+        url = f"/object_set/{prj_id}/similarity_search/{target_id}"
+        req_and_filters = {"filters": {}, "request": {"project_id": prj_id, "target_id": target_id}}
+        rsp = fastapi.post(url, headers=ADMIN_AUTH, json=req_and_filters)
+        assert rsp.status_code == status.HTTP_200_OK
+        assert rsp.json()["message"] == "Some or all features are missing. A Prediction was launched."
+        job_ids = get_pending_prediction_jobs(prj_id)
+        assert len(job_ids) == 1
+
+        # Calling again must not duplicate the pending Prediction job
+        rsp = fastapi.post(url, headers=ADMIN_AUTH, json=req_and_filters)
+        assert rsp.status_code == status.HTTP_200_OK
+        assert get_pending_prediction_jobs(prj_id) == job_ids
+    finally:
+        clear_all_jobs()

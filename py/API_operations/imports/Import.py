@@ -14,6 +14,7 @@ from BO.Bundle import InBundle
 from BO.Classification import ClassifIDT
 from BO.Job import JobBO
 from BO.Mappings import ProjectMapping
+from BO.Prediction import DeepFeatures, PredictionCause
 from BO.Project import ProjectBO
 from BO.Rights import RightsBO, Action
 from BO.Taxonomy import TaxonomyBO
@@ -427,6 +428,12 @@ class FileImport(ImportServiceBase):
 
         # Recompute stats
         ProjectBO.do_after_load(self.session, self.prj_id)
+        DeepFeatures.enqueue_prediction_to_generate(
+            self.session,
+            self.prj_id,
+            job_user_id,
+            cause=PredictionCause.OBJECTS_ADDED,
+        )
         self.session.commit()
 
         msg = "Total of %d rows loaded" % row_count

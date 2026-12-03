@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from API_models.merge import MergeRsp
 from BO.Bundle import InBundle
 from BO.Mappings import ProjectMapping, RemapOp, MAPPED_TABLES, MappedTableTypeT
-from BO.Prediction import DeepFeatures
+from BO.Prediction import DeepFeatures, PredictionCause
 from BO.Project import ProjectBO
 from BO.ProjectPrivilege import ProjectPrivilegeBO
 from BO.Rights import RightsBO, Action
@@ -74,12 +74,31 @@ class MergeService(Service):
 
         logger.info("Remaps: %s", self.remap_operations)
         # Go for real if not dry run AND len(errs) == 0
+
+        if src_prj.cnn_network_id != prj.cnn_network_id or (
+            src_prj.cnn_image_position or 1
+        ) != (prj.cnn_image_position or 1):
+            # The features _follow_ the objects during the merge due to DB CASCADE,
+            # so we erase them from source, in order to _not_ find them flawed in target.
+            nb_deleted = DeepFeatures.delete_all(self.session, self.src_prj_id)
+            logger.info(
+                "Deleted %d CNN features from source project %d",
+                nb_deleted,
+                self.src_prj_id,
+            )
+
         logger.info("Starting Merge of '%s'", prj.title)
         self._do_merge(prj, src_prj)
         self.session.commit()
 
         # Recompute stats and so on
         ProjectBO.do_after_load(self.session, prj_id=self.prj_id)
+        DeepFeatures.enqueue_prediction_to_generate(
+            self.session,
+            self.prj_id,
+            current_user_id,
+            cause=PredictionCause.OBJECTS_ADDED,
+        )  # Will do nothing 99% of the times as models are the same
         self.session.commit()
         return ret
 
@@ -239,16 +258,6 @@ class MergeService(Service):
         """
         Real merge operation.
         """
-        if src_prj.cnn_network_id != dest_prj.cnn_network_id or (
-            src_prj.cnn_image_position or 1
-        ) != (dest_prj.cnn_image_position or 1):
-            nb_deleted = DeepFeatures.delete_all(self.session, self.src_prj_id)
-            logger.info(
-                "Deleted %d CNN features from source project %d",
-                nb_deleted,
-                self.src_prj_id,
-            )
-
         # Loop over involved tables and remap free columns
         for a_mapped_tbl in MAPPED_TABLES:
             remaps = self.remap_operations.get(a_mapped_tbl)

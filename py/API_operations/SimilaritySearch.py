@@ -8,7 +8,7 @@
 from API_models.filters import ProjectFiltersDict
 from API_models.simsearch import SimilaritySearchRsp
 from BO.ObjectSet import DescribedObjectSet
-from BO.Prediction import DeepFeatures
+from BO.Prediction import DeepFeatures, PredictionCause
 from BO.Rights import RightsBO, Action
 from DB.CNNFeatureVector import ObjectCNNFeatureVector
 from DB.Object import ObjectIDT
@@ -56,15 +56,18 @@ class SimilaritySearchForProject(Service):
             )
             if feature_extractor_selected:
                 # Launch a feature extraction job
-                # TODO: Better do a transparent dependency management objects+extractor <-> features
-                # with FeatureExtractionForProject(self.req.project_id) as sce:
-                #     #                    sce.run(current_user)
-                #     sce.run_in_background()
+                DeepFeatures.enqueue_prediction(
+                    self.session,
+                    self.project_id,
+                    current_user,
+                    cause=PredictionCause.MISSING_CNN,
+                )
+                self.session.commit()
 
                 rsp: SimilaritySearchRsp = SimilaritySearchRsp(
                     neighbor_ids=[],
                     sim_scores=[],
-                    message="Some or all features are missing. Predict to generate features.",
+                    message="Some or all features are missing. A Prediction was launched.",
                 )
                 return rsp
 
