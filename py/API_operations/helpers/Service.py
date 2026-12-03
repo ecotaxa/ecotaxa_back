@@ -16,6 +16,7 @@ from DB.helpers.Connection import (
 from helpers.AppConfig import Config
 
 if TYPE_CHECKING:
+    from DB.Project import Project
     from DB.User import User
 
 
@@ -221,6 +222,20 @@ class Service(BaseService, ContextManager):
         current_user = self.acl.require_user(Subject(current_user_id)).user
         assert current_user is not None  # for mypy
         return current_user
+
+    def read_project(self, current_user_id: Optional[int], prj_id: int) -> "Project":
+        """
+        READ on the project, for anonymous and logged-in callers alike, else
+        AccessDenied (403) or ResourceNotFound (404). For a user, the project becomes
+        a recent one.
+        """
+        from BO.AccessControl import Action, Resource, Subject
+
+        project = self.rw_acl.enforce(
+            Subject(current_user_id), Action.READ, Resource.project(prj_id)
+        ).project
+        assert project is not None  # for mypy
+        return project
 
     def __enter__(self):
         self._in_with += 1

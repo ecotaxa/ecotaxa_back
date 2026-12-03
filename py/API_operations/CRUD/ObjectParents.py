@@ -28,7 +28,7 @@ from BO.Sample import (
 from DB.Acquisition import Acquisition
 from DB.Acquisition import AcquisitionIDT, AcquisitionIDListT
 from DB.Process import ProcessIDT, ProcessIDListT
-from DB.Project import Project, ProjectIDT, ProjectIDListT
+from DB.Project import ProjectIDT, ProjectIDListT
 from DB.Sample import Sample
 from DB.Sample import SampleIDT, SampleIDListT
 from DB.User import UserIDT
@@ -38,19 +38,6 @@ class _ParentsService(Service):
     """
     The access checks shared by the services on the parents of objects.
     """
-
-    def _read_project(
-        self, current_user_id: Optional[UserIDT], prj_id: ProjectIDT
-    ) -> Project:
-        """
-        Anyone may read an OPEN project, a user one with any privilege on it.
-        For a user, the project becomes a recent one.
-        """
-        project = self.rw_acl.enforce(
-            Subject(current_user_id), Action.READ, Resource.project(prj_id)
-        ).project
-        assert project is not None  # for mypy
-        return project
 
     def _read_all(
         self, current_user_id: Optional[UserIDT], project_ids: ProjectIDListT
@@ -85,7 +72,7 @@ class SamplesService(_ParentsService):
         assert ret.sample is not None
         assert ret.sample.projid is not None  # TODO: Why need this?
         # Security check
-        project = self._read_project(current_user_id, ret.sample.projid)
+        project = self.read_project(current_user_id, ret.sample.projid)
         mappings = ProjectMapping().load_from_project(project)
         ret.map_free_columns(mappings.sample_mappings)
         return ret
@@ -162,7 +149,7 @@ class AcquisitionsService(_ParentsService):
             return None
         assert ret.acquis is not None
         # Security check
-        project = self._read_project(current_user_id, ret.acquis.sample.projid)
+        project = self.read_project(current_user_id, ret.acquis.sample.projid)
         mappings = ProjectMapping().load_from_project(project)
         ret.map_free_columns(mappings.acquisition_mappings)
         return ret
@@ -191,7 +178,7 @@ class AcquisitionsService(_ParentsService):
         self, current_user_id: Optional[UserIDT], project_id: ProjectIDT
     ) -> List[Acquisition]:
         # Security check
-        self._read_project(current_user_id, project_id)
+        self.read_project(current_user_id, project_id)
         acquisition_set = DescribedAcquisitionSet(self.ro_session, project_id)
         # mappings = ProjectMapping().load_from_project(project)
         # ret.map_free_columns(mappings.sample_mappings)
@@ -212,7 +199,7 @@ class ProcessesService(_ParentsService):
             return None
         assert ret.process is not None
         # Security check
-        project = self._read_project(
+        project = self.read_project(
             current_user_id, ret.process.acquisition.sample.projid
         )
         mappings = ProjectMapping().load_from_project(project)
