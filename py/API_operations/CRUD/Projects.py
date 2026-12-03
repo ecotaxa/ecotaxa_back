@@ -104,7 +104,7 @@ class ProjectsService(Service):
                 self.session, matching_ids, public=True, fields=fields
             )
         else:
-            current_user = self._active_user(current_user_id)
+            current_user = self.active_user(current_user_id)
             matching_ids = ProjectBO.projects_for_user(
                 self.ro_session,
                 current_user,
@@ -149,7 +149,7 @@ class ProjectsService(Service):
                 self.ro_session, matching_ids, public=True, fields=fields
             )
         else:
-            current_user = self._active_user(current_user_id)
+            current_user = self.active_user(current_user_id)
             matching_ids = ProjectBO.projects_for_user(
                 self.ro_session,
                 current_user,
@@ -361,15 +361,6 @@ class ProjectsService(Service):
             update_mru=False,
         )
         return ProjectBO.in_collections(self.ro_session, projid)
-
-    def _active_user(self, current_user_id: UserIDT) -> User:
-        """
-        The caller's active account, from the read-only session. No rights checking
-        beyond that, as basically everyone can see all projects.
-        """
-        current_user = self.acl.require_user(Subject(current_user_id)).user
-        assert current_user is not None  # for mypy
-        return current_user
 
     def _enforce_on_all(
         self,

@@ -20,7 +20,6 @@ from API_models.crud import (
 from API_operations.Tokens import RefreshTokenService
 from BO.Classification import ClassifIDListT
 from BO.Preferences import Preferences
-from BO.AccessControl import Subject
 from BO.Rights import RightsBO, NOT_AUTHORIZED, NOT_FOUND
 from BO.User import (
     UserBO,
@@ -360,7 +359,7 @@ class UserService(Service):
                     return -1
         else:
             # Must be admin to create an account
-            current_user: User = self._active_user(current_user_id)
+            current_user: User = self.active_user(current_user_id)
             if not self._current_is_admin(current_user):
                 raise HTTPException(status_code=403, detail=[NOT_AUTHORIZED])
             admin_user = current_user
@@ -532,7 +531,7 @@ class UserService(Service):
         """
         Update a user, who can be myself or anybody if I'm an app admin.
         """
-        current_user: User = self._active_user(current_user_id)
+        current_user: User = self.active_user(current_user_id)
         user_to_update: Optional[User] = self.session.get(User, user_id)
         if user_to_update is None:
             raise HTTPException(status_code=422, detail=[NOT_FOUND])
@@ -595,7 +594,7 @@ class UserService(Service):
                     status_code=422,
                     detail=[DETAIL_INVALID_STATUS + ":" + status_name],
                 )
-            current_user: User = self._active_user(current_user_id)
+            current_user: User = self.active_user(current_user_id)
             if activate_req is not None:
                 comment = activate_req.reason
             else:
@@ -624,7 +623,7 @@ class UserService(Service):
     def get_full_by_id(
         self, current_user_id: UserIDT, user_id: UserIDT
     ) -> UserModelWithRights:
-        _: User = self._active_user(current_user_id)
+        _: User = self.active_user(current_user_id)
         db_usr = self.ro_session.get(User, user_id)
         if db_usr is None:
             raise HTTPException(status_code=404, detail=DETAIL_NOT_FOUND)
@@ -658,7 +657,7 @@ class UserService(Service):
         return ret
 
     def search(self, current_user_id: UserIDT, by_name: Optional[str]) -> List[User]:
-        _: User = self._active_user(current_user_id)
+        _: User = self.active_user(current_user_id)
         qry = (
             self.ro_session.query(User)
             .filter(User.status == UserStatus.active.value)
@@ -699,7 +698,7 @@ class UserService(Service):
         """
         List all users, or some of them by their ids, if requester is admin.
         """
-        current_user: User = self._active_user(current_user_id)
+        current_user: User = self.active_user(current_user_id)
         ret = []
         if self._current_is_admin(current_user):
             # for faster display in test
@@ -1443,14 +1442,6 @@ class UserService(Service):
                 inform_about_status=False,
                 action_type=ActivationType.update,
             )
-
-    def _active_user(self, current_user_id: UserIDT) -> User:
-        """
-        The caller's active account, from the read-only session, else AccessDenied.
-        """
-        current_user = self.acl.require_user(Subject(current_user_id)).user
-        assert current_user is not None  # for mypy
-        return current_user
 
     def _current_is_admin(
         self, current_user: User, is_main_admin: bool = False

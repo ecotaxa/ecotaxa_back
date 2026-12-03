@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from API_models.crud import GuestModel
 from BO.Collection import CollectionIDListT, CollectionBO
 from BO.ProjectPrivilege import ProjectPrivilegeBO
-from BO.Rights import RightsBO, NOT_AUTHORIZED, NOT_FOUND
+from BO.Rights import NOT_AUTHORIZED, NOT_FOUND
 from BO.User import GuestBO
 from DB.Collection import CollectionUserRole, CollectionProject
 from DB.ProjectPrivilege import ProjectPrivilege
@@ -52,7 +52,7 @@ class GuestService(Service):
         new_guest: GuestModel,
     ) -> GuestIDT:
         # Must be manager to create an account
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         self._is_manager_throw(current_user)
         # check valid user
         self._is_valid_person_throw(new_guest, -1)
@@ -77,7 +77,7 @@ class GuestService(Service):
         """
         Update a guest, who can be any guest of one of my collections if I'm an app manager.
         """
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         self._is_manager_throw(current_user)
         self._can_manage_guest_throw(current_user, guest_id)
         guest_to_update: Optional[Guest] = self.session.get(Guest, guest_id)
@@ -95,7 +95,7 @@ class GuestService(Service):
     def search_by_id(
         self, current_user_id: UserIDT, guest_id: GuestIDT
     ) -> Optional[Guest]:
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         self._is_manager_throw(current_user)
         # TODO: Not consistent with others e.g. project.query()
         ret = self.ro_session.get(Guest, guest_id)
@@ -104,7 +104,7 @@ class GuestService(Service):
     def get_full_by_id(
         self, current_user_id: UserIDT, guest_id: GuestIDT
     ) -> GuestModel:
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         self._is_manager_throw(current_user)
         db_guest = self.ro_session.get(Guest, guest_id)
         if db_guest is None:
@@ -129,7 +129,7 @@ class GuestService(Service):
         return qry
 
     def search(self, current_user_id: UserIDT, by_name: Optional[str]) -> List[Guest]:
-        current_user = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user = self.active_user(current_user_id)
         self._is_manager_throw(current_user)
         qry = self.ro_session.query(Guest)
         qry = self._limit_qry(current_user, qry).filter(
@@ -151,7 +151,7 @@ class GuestService(Service):
         List all guests, or some of them by their ids, if requester is manager.
         """
         # TODO use fields params
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         self._is_manager_throw(current_user)
         ret = []
         # for faster display in test
