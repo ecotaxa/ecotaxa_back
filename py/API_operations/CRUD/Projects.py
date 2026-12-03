@@ -18,7 +18,8 @@ from BO.Project import (
     ProjectUserStats,
 )
 from BO.ProjectSet import ProjectSetColumnStats, LimitedInCategoriesProjectSet
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
+from BO.Rights import RightsBO
 from BO.User import UserIDT
 from DB.Project import Project, ANNOTATE_STATUS, ProjectIDT, ProjectIDListT
 from DB.Sample import Sample
@@ -44,9 +45,12 @@ class ProjectsService(Service):
         """
         if req.clone_of_id:
             # Cloning a project needs only manager rights on the origin
-            current_user, prj = RightsBO.user_wants(
-                self.session, current_user_id, Action.ADMINISTRATE, req.clone_of_id
+            decision = self.rw_acl.enforce(
+                Subject(current_user_id),
+                Action.ADMINISTRATE,
+                Resource.project(req.clone_of_id),
             )
+            current_user, prj = decision.user, decision.project
             if prj is None:
                 return "Project to clone not found"
             new_prj = clone_of(prj)
@@ -54,9 +58,9 @@ class ProjectsService(Service):
                 prj.instrument_id
             )  # instrument is a FK, thus not copied by clone_of()
         else:
-            current_user = RightsBO.user_wants_create_project(
-                self.session, current_user_id
-            )
+            current_user = self.rw_acl.enforce(
+                Subject(current_user_id), Action.CREATE_PROJECT, Resource.global_()
+            ).user
             new_prj = Project()
             new_prj.instrument_id = req.instrument
         # strip title
@@ -67,6 +71,7 @@ class ProjectsService(Service):
         self.session.add(new_prj)
         self.session.flush()  # to get the project ID
         # Add the manage privilege & set user as contact
+        assert current_user is not None  # for mypy
         RightsBO.grant(self.session, current_user, Action.ADMINISTRATE, new_prj, "C")
         self.session.commit()
         return new_prj.projid
@@ -99,12 +104,7 @@ class ProjectsService(Service):
                 self.session, matching_ids, public=True, fields=fields
             )
         else:
-            # No rights checking as basically everyone can see all projects
-            # current_user = self.ro_session.query(User).get(current_user_id)
-            current_user: User = RightsBO.get_user_throw(
-                self.ro_session, current_user_id
-            )
-            # assert current_user is not None
+            current_user = self._active_user(current_user_id)
             matching_ids = ProjectBO.projects_for_user(
                 self.ro_session,
                 current_user,
@@ -149,12 +149,7 @@ class ProjectsService(Service):
                 self.ro_session, matching_ids, public=True, fields=fields
             )
         else:
-            # No rights checking as basically everyone can see all projects
-            # current_user = self.ro_session.get(User,current_user_id)
-            current_user: User = RightsBO.get_user_throw(
-                self.ro_session, current_user_id
-            )
-            # assert current_user is not None
+            current_user = self._active_user(current_user_id)
             matching_ids = ProjectBO.projects_for_user(
                 self.ro_session,
                 current_user,
@@ -219,17 +214,14 @@ class ProjectsService(Service):
         for_managing: bool,
         for_update: bool,
     ) -> ProjectBO:
-        if current_user_id is None:
-            RightsBO.anonymous_wants(self.ro_session, Action.READ, prj_id)
-            highest_right = ""
+        # An anonymous caller is only asked to read, even for managing (public fields)
+        if for_managing and current_user_id is not None:
+            action = Action.ADMINISTRATE
         else:
-            current_user, project = RightsBO.user_wants(
-                self.session,
-                current_user_id,
-                Action.ADMINISTRATE if for_managing else Action.READ,
-                prj_id,
-            )
-            highest_right = RightsBO.highest_right_on(current_user, prj_id)
+            action = Action.READ
+        highest_right = self.rw_acl.enforce(
+            Subject(current_user_id), action, Resource.project(prj_id)
+        ).highest_priv
         ret = ProjectBOSet.get_one(
             self.session if for_update else self.ro_session, prj_id
         )
@@ -241,9 +233,10 @@ class ProjectsService(Service):
         self, current_user_id: UserIDT, prj_id: int, settings: str
     ) -> None:
         assert prj_id is not None
-        current_user, project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ANNOTATE, prj_id
-        )
+        project = self.rw_acl.enforce(
+            Subject(current_user_id), Action.ANNOTATE, Resource.project(prj_id)
+        ).project
+        assert project is not None  # for mypy
         project.classifsettings = settings
         self.session.commit()
 
@@ -253,8 +246,8 @@ class ProjectsService(Service):
         self, current_user_id: int, projid: int, only_objects: bool
     ) -> Tuple[int, int, int, int]:
         # Security barrier
-        _current_user, _project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, projid
+        self.rw_acl.enforce(
+            Subject(current_user_id), Action.ADMINISTRATE, Resource.project(projid)
         )
         incolls = ProjectBO.in_collections(self.ro_session, projid)
         if len(incolls) > 0:
@@ -293,8 +286,8 @@ class ProjectsService(Service):
 
     def recompute_geo(self, current_user_id: int, prj_id: ProjectIDT) -> None:
         # Security barrier
-        _current_user, _project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, prj_id
+        self.rw_acl.enforce(
+            Subject(current_user_id), Action.ADMINISTRATE, Resource.project(prj_id)
         )
         Sample.propagate_geo(self.session, prj_id)
         self.session.commit()
@@ -304,8 +297,8 @@ class ProjectsService(Service):
         Recompute sun position for every object in the project.
         """
         # Security barrier
-        _current_user, _project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, prj_id
+        self.rw_acl.enforce(
+            Subject(current_user_id), Action.ADMINISTRATE, Resource.project(prj_id)
         )
         return ProjectBO.recompute_sunpos(self.session, prj_id)
 
@@ -319,17 +312,7 @@ class ProjectsService(Service):
         Read classification statistics for these projects.
         """
         # Security barrier. Stats are not an access to each project: keep recent projects.
-        for prj_id in prj_ids:
-            if current_user_id is None:
-                RightsBO.anonymous_wants(self.ro_session, Action.READ, prj_id)
-            else:
-                RightsBO.user_wants(
-                    self.ro_session,
-                    current_user_id,
-                    Action.READ,
-                    prj_id,
-                    update_preference=False,
-                )
+        self._enforce_on_all(current_user_id, Action.READ, prj_ids)
         return ProjectBO.read_taxo_stats(self.session, prj_ids, taxa_ids)
 
     def read_user_stats(
@@ -339,16 +322,7 @@ class ProjectsService(Service):
         Read user statistics for these projects.
         """
         # Security barrier. Stats are not an access to each project: keep recent projects.
-        [
-            RightsBO.user_wants(
-                self.session,
-                current_user_id,
-                Action.ADMINISTRATE,
-                prj_id,
-                update_preference=False,
-            )
-            for prj_id in prj_ids
-        ]
+        self._enforce_on_all(current_user_id, Action.ADMINISTRATE, prj_ids)
         ret = ProjectBO.read_user_stats(self.session, prj_ids)
         return ret
 
@@ -364,14 +338,7 @@ class ProjectsService(Service):
         Read data statistics for these projects, optionally using a limit and filtering categories.
         """
         # Security barrier. Stats are not an access to each project: keep recent projects.
-        for prj_id in prj_ids:
-            RightsBO.user_wants(
-                self.ro_session,
-                current_user_id,
-                Action.READ,
-                prj_id,
-                update_preference=False,
-            )
+        self._enforce_on_all(current_user_id, Action.READ, prj_ids)
         learning_set = LimitedInCategoriesProjectSet(
             self.session, prj_ids, column_names, random_limit, categories
         )
@@ -386,15 +353,39 @@ class ProjectsService(Service):
         """
         Read classification statistics for these projects.
         """
-        # Security barrier
-        if current_user_id is None:
-            RightsBO.anonymous_wants(self.ro_session, Action.READ, projid)
-        else:
-            RightsBO.user_wants(
-                self.ro_session,
-                current_user_id,
-                Action.READ,
-                projid,
-                update_preference=False,
-            )
+        # Security barrier, recent projects unchanged
+        self.acl.enforce(
+            Subject(current_user_id),
+            Action.READ,
+            Resource.project(projid),
+            update_mru=False,
+        )
         return ProjectBO.in_collections(self.ro_session, projid)
+
+    def _active_user(self, current_user_id: UserIDT) -> User:
+        """
+        The caller's active account, from the read-only session. No rights checking
+        beyond that, as basically everyone can see all projects.
+        """
+        current_user = self.acl.require_user(Subject(current_user_id)).user
+        assert current_user is not None  # for mypy
+        return current_user
+
+    def _enforce_on_all(
+        self,
+        current_user_id: Optional[UserIDT],
+        action: Action,
+        prj_ids: ProjectIDListT,
+    ) -> None:
+        """
+        The action on all the projects, the first refused one gives the answer.
+        Recent projects unchanged. No project: nothing to check.
+        """
+        if len(prj_ids) == 0:
+            return
+        self.acl.enforce(
+            Subject(current_user_id),
+            action,
+            Resource.projects(prj_ids),
+            update_mru=False,
+        )
