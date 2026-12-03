@@ -2,7 +2,7 @@
 # This file is part of Ecotaxa, see license.md in the application root directory for license informations.
 # Copyright (C) 2015-2020  Picheral, Colin, Irisson (UPMC-CNRS)
 #
-from typing import Optional, ContextManager
+from typing import Optional, ContextManager, TYPE_CHECKING
 
 from sqlalchemy import event
 from sqlalchemy.orm import Session
@@ -14,6 +14,9 @@ from DB.helpers.Connection import (
     turn_localhost_for_docker,
 )
 from helpers.AppConfig import Config
+
+if TYPE_CHECKING:
+    from DB.User import User
 
 
 class BaseService(object):
@@ -207,6 +210,17 @@ class Service(BaseService, ContextManager):
         from BO.AccessControl import AccessControl  # local: BO imports services' helpers
 
         return AccessControl(self.session)
+
+    def active_user(self, current_user_id: int) -> "User":
+        """
+        The caller's active account, from the read-only session, else AccessDenied
+        (403). No other right is checked.
+        """
+        from BO.AccessControl import Subject  # local: BO imports services' helpers
+
+        current_user = self.acl.require_user(Subject(current_user_id)).user
+        assert current_user is not None  # for mypy
+        return current_user
 
     def __enter__(self):
         self._in_with += 1
