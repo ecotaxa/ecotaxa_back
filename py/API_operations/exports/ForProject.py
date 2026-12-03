@@ -141,15 +141,11 @@ class ProjectExport(JobServiceBase):
             action = Action.EXPORT_FULL
         else:
             action = Action.EXPORT
-        # All the projects or none, the first refused one gives the answer
-        acl = self.rw_acl
-        decision = acl.enforce(
+        # All the projects or none, the first refused one gives the answer.
+        # The exported projects become the user's recent ones, as before.
+        self.rw_acl.enforce(
             Subject(current_user_id), action, Resource.projects(project_ids)
         )
-        # The exported projects become the user's recent ones, as before
-        assert decision.user is not None
-        for project_id in project_ids:
-            acl.mark_recent(decision.user, project_id)
 
         # Security OK, create pending job
         self.create_job(self.JOB_TYPE, current_user_id)

@@ -188,8 +188,9 @@ class Service(BaseService, ContextManager):
         """
         The access-control routine (BO.AccessControl) on this service's read-only session.
         Decides the job checks (CRUD/Jobs.py) and, with rw_acl, the exports
-        (exports/ForProject.py); elsewhere RightsBO still decides and
-        AccessControl is only asked in shadow mode (BO.AccessShadow).
+        (exports/ForProject.py) and the project sets (collections, object sets);
+        elsewhere RightsBO still decides and AccessControl is only asked in shadow
+        mode (BO.AccessShadow).
         """
         from BO.AccessControl import AccessControl  # local: BO imports services' helpers
 

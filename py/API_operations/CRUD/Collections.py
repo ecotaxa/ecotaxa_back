@@ -12,7 +12,7 @@ from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
 from API_models.crud import CreateCollectionReq, CollectionAggregatedRsp
 from BO.Collection import CollectionBO, CollectionIDT
 from BO.Project import CollectionProjectBOSet
-from BO.ProjectSet import PermissionConsistentProjectSet
+from BO.AccessControl import Action, Resource, Subject
 from BO.Rights import NOT_FOUND
 from DB.Collection import Collection
 from DB.Project import ProjectIDListT
@@ -37,9 +37,11 @@ class CollectionsService(Service):
         """
         Create a collection.
         """
-        PermissionConsistentProjectSet(
-            self.session, req.project_ids
-        ).can_be_administered_by(current_user_id)
+        self.rw_acl.enforce(
+            Subject(current_user_id),
+            Action.ADMINISTRATE,
+            Resource.projects(req.project_ids),
+        )
         coll_id = CollectionBO.create(self.session, req.title, req.project_ids)
         if isinstance(coll_id, str):
             raise HTTPException(
@@ -57,9 +59,11 @@ class CollectionsService(Service):
         Update a collection.
         """
         if "project_ids" in req:
-            PermissionConsistentProjectSet(
-                self.session, req["project_ids"]
-            ).can_be_administered_by(current_user_id)
+            self.rw_acl.enforce(
+                Subject(current_user_id),
+                Action.ADMINISTRATE,
+                Resource.projects(req["project_ids"]),
+            )
         present_collection = self.query(current_user_id, collection_id, for_update=True)
         if present_collection is None:
             raise HTTPException(status_code=404, detail="Collection not found")
@@ -151,16 +155,22 @@ class CollectionsService(Service):
         self, user_id: UserIDT, project_ids: ProjectIDListT
     ) -> Optional[ProjectIDListT]:
         """
-        Quick & dirty access check by catching the exception.
+        The project ids if the user may administrate all of them, else None.
         """
-        try:
-            PermissionConsistentProjectSet(
-                self.ro_session,
-                project_ids,  # Need the R/W session here, as the projects MRU is written to. TODO
-            ).can_be_administered_by(user_id, update_preference=False)
-        except AssertionError:
+        if not self._can_administrate(user_id, project_ids):
             return None
         return project_ids
+
+    def _can_administrate(self, user_id: UserIDT, project_ids: ProjectIDListT) -> bool:
+        """
+        Whether the user may administrate all the projects, without touching the
+        recent projects. An empty set is never administrable.
+        """
+        if len(project_ids) == 0:
+            return False
+        return self.acl.probe(
+            Subject(user_id), Action.ADMINISTRATE, Resource.projects(project_ids)
+        ).allowed
 
     def aggregated_from_projects(
         self,
@@ -174,15 +184,7 @@ class CollectionsService(Service):
             session=self.ro_session, prj_ids=project_ids
         )
         excluded: Dict[str, ProjectIDListT] = {}
-        can_be_administered = False
-        try:
-            PermissionConsistentProjectSet(
-                self.ro_session,
-                project_ids,
-            ).can_be_administered_by(current_user_id, update_preference=False)
-            can_be_administered = True
-        except AssertionError:
-            pass
+        can_be_administered = self._can_administrate(current_user_id, project_ids)
         initclassiflist = projectset.get_initclassiflist_from_projects()
         classiffieldlist = projectset.get_classiffieldlist_from_projects()
         creator_users = projectset.get_annotators_from_histo(self.ro_session)

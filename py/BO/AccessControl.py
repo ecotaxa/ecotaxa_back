@@ -376,9 +376,11 @@ class AccessControl:
         """Return a :class:`Decision` if allowed, else raise.
 
         ``AccessDenied`` (403) / ``ResourceNotFound`` (404) are raised on failure.
-        ``update_mru`` mirrors the old ``update_preference`` flag: for a single
-        project accessed by a real user, the project is pushed onto the user's
-        "recent projects" list and the session committed (see :meth:`mark_recent`).
+        ``update_mru`` mirrors the old ``update_preference`` flag: for a project, or
+        a set of projects, accessed by a real user, each project is pushed onto the
+        user's "recent projects" list and the session committed (see
+        :meth:`mark_recent`), so use a read-write session or ``update_mru=False``.
+        Nothing is pushed when the access is refused.
         """
         decision = self._decide(subject, action, resource)
         if not decision.allowed:
@@ -387,10 +389,11 @@ class AccessControl:
             raise AccessDenied()
         if (
             update_mru
-            and resource.kind == ResourceKind.PROJECT
+            and resource.kind in (ResourceKind.PROJECT, ResourceKind.PROJECTS)
             and decision.user is not None
         ):
-            self.mark_recent(decision.user, resource.project_ids[0])
+            for prj_id in resource.project_ids:
+                self.mark_recent(decision.user, prj_id)
         return decision
 
     def probe(self, subject: Subject, action: ActionT, resource: Resource) -> Decision:
