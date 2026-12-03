@@ -36,7 +36,7 @@ from BO.Mappings import ProjectSetMapping, PREFIX_TO_TABLE
 from BO.ObjectSet import DescribedObjectBOSet
 from BO.ObjectSetQueryPlus import ResultGrouping, IterableRowsT, ObjectSetQueryPlus
 from BO.ProjectVars import REQUIRED_VARS_PER_QUANTITY, QUANTITY_NAMES
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from BO.Taxonomy import TaxonomyBO
 from BO.Vocabulary import Vocabulary, Units
 from DB.Image import Image
@@ -134,17 +134,22 @@ class ProjectExport(JobServiceBase):
         """
         Initial run, basically just do security check and create the job.
         """
-        project_ids = str(self.req.project_id).split(",")
+        project_ids = [int(an_id) for an_id in str(self.req.project_id).split(",")]
         if self.JOB_TYPE == "BackupExport" or (
             self.JOB_TYPE == "GeneralExport" and self.req.with_images
         ):
-            action = Action.ADMINISTRATE
+            action = Action.EXPORT_FULL
         else:
-            action = Action.ANNOTATE
+            action = Action.EXPORT
+        # All the projects or none, the first refused one gives the answer
+        acl = self.rw_acl
+        decision = acl.enforce(
+            Subject(current_user_id), action, Resource.projects(project_ids)
+        )
+        # The exported projects become the user's recent ones, as before
+        assert decision.user is not None
         for project_id in project_ids:
-            _user, _project = RightsBO.user_wants_export(
-                self.session, current_user_id, action, int(project_id)
-            )
+            acl.mark_recent(decision.user, project_id)
 
         # Security OK, create pending job
         self.create_job(self.JOB_TYPE, current_user_id)
