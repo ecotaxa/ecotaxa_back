@@ -9,7 +9,7 @@ from API_operations.helpers.JobService import JobServiceBase, ArgsDict
 from BG_operations.JobsManager import JobsManager
 from helpers.DynamicLogs import get_logger, LogsSwitcher, rewire_loggers_after_fork
 
-from tests.credentials import ADMIN_USER_ID
+from tests.credentials import ADMIN_USER_ID, ADMIN_AUTH
 from tests.api_wrappers import api_wait_for_stable_job
 
 logger = get_logger(__name__)
@@ -116,3 +116,54 @@ def test_log_file_exists_if_job_exists(fastapi):
     for p in sub_processes:
         p.kill()
         p.join()
+
+
+class DummyResultJob(JobServiceBase):
+    JOB_TYPE = "DummyResult"
+
+    def init_args(self, args: ArgsDict) -> ArgsDict:
+        return args
+
+    def do_background(self) -> None:
+        pass
+
+
+def test_set_job_result_done_msg(fastapi):
+    with DummyResultJob() as job:
+        job.create_job(DummyResultJob.JOB_TYPE, ADMIN_USER_ID)
+        job.set_job_result(errors=[], infos={"k": "v"})
+        job_dict = fastapi.get(f"/jobs/{job.job_id}/", headers=ADMIN_AUTH).json()
+        assert (
+            job_dict["state"],
+            job_dict["progress_pct"],
+            job_dict["progress_msg"],
+        ) == ("F", 100, "Done")
+
+    with DummyResultJob() as job:
+        job.create_job(DummyResultJob.JOB_TYPE, ADMIN_USER_ID)
+        job.set_job_result(errors=[], infos={"k": "v"}, done_msg=", with 2 warnings")
+        job_dict = fastapi.get(f"/jobs/{job.job_id}/", headers=ADMIN_AUTH).json()
+        assert (
+            job_dict["state"],
+            job_dict["progress_pct"],
+            job_dict["progress_msg"],
+        ) == ("F", 100, "Done, with 2 warnings")
+
+    with DummyResultJob() as job:
+        job.create_job(DummyResultJob.JOB_TYPE, ADMIN_USER_ID)
+        job.set_job_result(errors=[], infos={"k": "v"}, done_msg="")
+        job_dict = fastapi.get(f"/jobs/{job.job_id}/", headers=ADMIN_AUTH).json()
+        assert (
+            job_dict["state"],
+            job_dict["progress_pct"],
+            job_dict["progress_msg"],
+        ) == ("F", 100, "Done")
+
+    with DummyResultJob() as job:
+        job.create_job(DummyResultJob.JOB_TYPE, ADMIN_USER_ID)
+        job.set_job_result(errors=["boom"], infos={}, done_msg="ignored")
+        job_dict = fastapi.get(f"/jobs/{job.job_id}/", headers=ADMIN_AUTH).json()
+        assert (
+            job_dict["state"],
+            job_dict["progress_msg"],
+        ) == ("E", "1 error(s) during run")

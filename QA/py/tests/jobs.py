@@ -10,7 +10,7 @@ from tests.credentials import ADMIN_AUTH
 JOB_REPLY_URL = "/jobs/{job_id}/answer"
 
 
-def check_job_ok(job):
+def check_job_ok(job, expected_msg: str = "Done"):
     if job.state != DBJobStateEnum.Finished:
         if job.state == DBJobStateEnum.Asking:
             print("? " + str(job.question))
@@ -19,7 +19,7 @@ def check_job_ok(job):
     assert (job.state, job.progress_pct, job.progress_msg) == (
         DBJobStateEnum.Finished,
         100,
-        "Done",
+        expected_msg,
     ), "Actual:" + str((job.state, job.progress_pct, job.progress_msg))
 
 

@@ -1764,7 +1764,7 @@ def test_subset_cnn_enqueues_prediction(fastapi):
         with SubsetServiceOnProject(prj_id=src_prj_id, req=params) as sce:
             sub_rsp: SubsetRsp = sce.run(ADMIN_USER_ID)
         job = api_wait_for_stable_job(fastapi, sub_rsp.job_id)
-        check_job_ok(job)
+        check_job_ok(job, "Done, an empty Prediction now generates deep features")
 
         assert len(get_pending_prediction_jobs(dest_prj_id)) == 1
         clear_all_jobs()

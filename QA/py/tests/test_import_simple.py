@@ -165,7 +165,7 @@ def test_simple_import_cnn_enqueues_prediction(fastapi):
             imp_rsp: SimpleImportRsp = sce.run(ADMIN_USER_ID)
         assert imp_rsp.errors == []
         job = api_wait_for_stable_job(fastapi, imp_rsp.job_id)
-        check_job_ok(job)
+        check_job_ok(job, "Done, an empty Prediction now generates deep features")
 
         assert len(get_pending_prediction_jobs(prj_id)) == 1
 
@@ -175,7 +175,7 @@ def test_simple_import_cnn_enqueues_prediction(fastapi):
             imp_rsp2: SimpleImportRsp = sce.run(ADMIN_USER_ID)
         assert imp_rsp2.errors == []
         job2 = api_wait_for_stable_job(fastapi, imp_rsp2.job_id)
-        check_job_ok(job2)
+        check_job_ok(job2, "Done, an empty Prediction now generates deep features")
 
         assert len(get_pending_prediction_jobs(prj_id)) == 2
     finally:

@@ -11,7 +11,7 @@ from API_models.subset import SubsetReq, SubsetRsp, LimitMethods, GroupDefinitio
 from BO.Bundle import InBundle
 from BO.Mappings import ProjectMapping
 from BO.ObjectSet import DescribedObjectSet, EnumeratedObjectSet, ObjectIDListT
-from BO.Prediction import DeepFeatures, PredictionCause
+from BO.Prediction import DeepFeatures, PredictionCause, PREDICTION_REGEN_MSG
 from BO.Project import ProjectBO
 from BO.Rights import RightsBO, Action
 from BO.TSVFile import TSVFile
@@ -127,7 +127,7 @@ class SubsetServiceOnProject(JobServiceOnProjectBase):
 
         # Recompute stats and so on
         ProjectBO.do_after_load(self.session, self.dest_prj.projid)
-        DeepFeatures.enqueue_prediction_to_generate(
+        pred_job_id = DeepFeatures.enqueue_prediction_to_generate(
             self.session,
             self.dest_prj.projid,
             self._get_owner_id(),
@@ -135,7 +135,11 @@ class SubsetServiceOnProject(JobServiceOnProjectBase):
         )
         self.session.commit()
 
-        self.set_job_result(errors=[], infos={"rowcount": len(self.to_clone)})
+        self.set_job_result(
+            errors=[],
+            infos={"rowcount": len(self.to_clone)},
+            done_msg=PREDICTION_REGEN_MSG if pred_job_id else None,
+        )
 
     def _do_clone(self) -> None:
         """

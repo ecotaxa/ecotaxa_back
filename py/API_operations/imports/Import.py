@@ -14,7 +14,7 @@ from BO.Bundle import InBundle
 from BO.Classification import ClassifIDT
 from BO.Job import JobBO
 from BO.Mappings import ProjectMapping
-from BO.Prediction import DeepFeatures, PredictionCause
+from BO.Prediction import DeepFeatures, PredictionCause, PREDICTION_REGEN_MSG
 from BO.Project import ProjectBO
 from BO.Rights import RightsBO, Action
 from BO.Taxonomy import TaxonomyBO
@@ -428,7 +428,7 @@ class FileImport(ImportServiceBase):
 
         # Recompute stats
         ProjectBO.do_after_load(self.session, self.prj_id)
-        DeepFeatures.enqueue_prediction_to_generate(
+        pred_job_id = DeepFeatures.enqueue_prediction_to_generate(
             self.session,
             self.prj_id,
             job_user_id,
@@ -442,4 +442,8 @@ class FileImport(ImportServiceBase):
         self.remove_source_path()
         # A lone input file was moved into a temp dir for the import: drop it.
         self._discard_relocated_file()
-        self.set_job_result(errors=[], infos={"rowcount": row_count})
+        self.set_job_result(
+            errors=[],
+            infos={"rowcount": row_count},
+            done_msg=PREDICTION_REGEN_MSG if pred_job_id else None,
+        )

@@ -44,6 +44,9 @@ class PredictionCause(str, Enum):
     CNN_SETUP_CHANGED = "cnn_setup_changed"  # CNN setup changed for the project
 
 
+PREDICTION_REGEN_MSG = ", an empty Prediction now generates deep features"
+
+
 class DeepFeatures(object):
     """
     ML predicting algorithm takes as input "features" which can be either input into EcoTaxa, and correspond
