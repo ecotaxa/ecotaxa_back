@@ -1,14 +1,14 @@
 """cnn network reassign
 
 Revision ID: 6a457fe960c1
-Revises: c593af18f13a
+Revises: 3b876b1e9eea
 Create Date: 2026-10-07 16:00:00.000000
 
 """
 
 # revision identifiers, used by Alembic.
 revision = "6a457fe960c1"
-down_revision = "c593af18f13a"
+down_revision = "3b876b1e9eea"
 
 from typing import List
 

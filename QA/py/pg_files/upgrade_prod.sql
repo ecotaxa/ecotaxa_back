@@ -4094,7 +4094,7 @@ COMMIT;
 
 BEGIN;
 
--- Running upgrade c593af18f13a -> 6a457fe960c1
+-- Running upgrade 3b876b1e9eea -> 6a457fe960c1
 
 -- SQL port of the "match by instrument" rules of new_cnns_for_ecotaxa.R, applied only to the projects
 -- without CNN network (NULL or blank cnn_network_id) as they are in the DB at upgrade time.
@@ -4174,7 +4174,7 @@ UPDATE projects prj
   FROM projects_cnn_reassign_log log
  WHERE prj.projid = log.projid;
 
-UPDATE alembic_version SET version_num='6a457fe960c1' WHERE alembic_version.version_num = 'c593af18f13a';
+UPDATE alembic_version SET version_num='6a457fe960c1' WHERE alembic_version.version_num = '3b876b1e9eea';
 
 COMMIT;
 
