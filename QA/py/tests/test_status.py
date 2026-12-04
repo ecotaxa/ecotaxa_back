@@ -36,7 +36,7 @@ def test_status_unknown_user(tmp_path, mocker):
     cfg_file = tmp_path / "config.ini"
     cfg_file.write_text("[conf]\n")
     sce = _make_service(mocker, cfg_file)
-    mocker.patch("API_operations.Status.RightsBO.get_optional_user", return_value=None)
+    mocker.patch("API_operations.Status.Subject.user", return_value=None)
     assert sce.run(999) == "Who?"
 
 
@@ -57,7 +57,7 @@ def test_status_non_admin_user(tmp_path, mocker):
     sce = _make_service(mocker, cfg_file)
     user = MagicMock()
     user.has_role.return_value = False
-    mocker.patch("API_operations.Status.RightsBO.get_optional_user", return_value=user)
+    mocker.patch("API_operations.Status.Subject.user", return_value=user)
 
     out = sce.run(2)
     assert "APPMANAGER_NAME: Alice" in out
@@ -95,7 +95,7 @@ def test_status_admin_user_and_env_override(tmp_path, mocker):
     sce = _make_service(mocker, cfg_file)
     admin = MagicMock()
     admin.has_role.return_value = True
-    mocker.patch("API_operations.Status.RightsBO.get_optional_user", return_value=admin)
+    mocker.patch("API_operations.Status.Subject.user", return_value=admin)
 
     out = sce.run(1)
     assert "APPMANAGER_NAME: Alice" in out
@@ -128,7 +128,7 @@ def test_status_directory_permissions_ko(tmp_path, mocker):
     sce = _make_service(mocker, cfg_file)
     admin = MagicMock()
     admin.has_role.return_value = True
-    mocker.patch("API_operations.Status.RightsBO.get_optional_user", return_value=admin)
+    mocker.patch("API_operations.Status.Subject.user", return_value=admin)
 
     def fake_access(path, mode):
         if str(path) == str(load_dir) and mode == os.W_OK:
@@ -179,7 +179,7 @@ def test_status_free_space_formatting(tmp_path, mocker):
     sce = _make_service(mocker, cfg_file)
     admin = MagicMock()
     admin.has_role.return_value = True
-    mocker.patch("API_operations.Status.RightsBO.get_optional_user", return_value=admin)
+    mocker.patch("API_operations.Status.Subject.user", return_value=admin)
     free_space_by_dir = {
         load_dir: 1536,
         export_dir: 5 * 1024**2,
@@ -211,7 +211,7 @@ def test_status_vault_and_jobs_dirs_rw(tmp_path, mocker):
     sce = _make_service(mocker, cfg_file)
     admin = MagicMock()
     admin.has_role.return_value = True
-    mocker.patch("API_operations.Status.RightsBO.get_optional_user", return_value=admin)
+    mocker.patch("API_operations.Status.Subject.user", return_value=admin)
 
     out = sce.run(1)
     assert f"{vault_dir} (from VAULT_DIR): OK (" in out

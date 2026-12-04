@@ -5,7 +5,7 @@
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Tuple
 
-from BO.Rights import RightsBO
+from BO.AccessControl import Subject
 from DB.User import Role, User, UserIDT
 from helpers.AppConfig import ConfigKey, validate_directory
 from .helpers.Service import Service
@@ -170,10 +170,7 @@ class StatusService(Service):
         """
         if current_user_id is None:
             return "UP!"
-        # current_user = self.ro_session.get(User,current_user_id)
-        current_user: Optional[User] = RightsBO.get_optional_user(
-            self.ro_session, current_user_id
-        )
+        current_user: Optional[User] = Subject(current_user_id).user(self.ro_session)
         if current_user is None:
             return "Who?"
         is_admin = current_user.has_role(Role.APP_ADMINISTRATOR)
