@@ -2,7 +2,7 @@
   "openapi":"3.0.2",
   "info":{
     "title":"EcoTaxa",
-    "version":"0.0.59"
+    "version":"0.0.60"
   },
   "servers":[
     {
@@ -6870,6 +6870,58 @@
                     "$ref":"#/components/schemas/JobModel"
                   },
                   "title":"Response List Jobs"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jobs/unfinished_predictions":{
+      "get":{
+        "tags":[
+          "jobs"
+        ],
+        "summary":"Count Unfinished Prediction Jobs",
+        "description":"**Return the number of unfinished Prediction jobs** targeting the given project.\n\nA job is unfinished unless it is Finished or in Error.\n\nAny authenticated user is allowed, regardless of their rights on the project.",
+        "operationId":"count_unfinished_prediction_jobs",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"project_id",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"integer",
+              "title":"Project Id",
+              "description":"Internal, numeric id of the project targeted by the jobs.",
+              "example":1
+            },
+            "description":"Internal, numeric id of the project targeted by the jobs."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"integer",
+                  "title":"Response Count Unfinished Prediction Jobs"
                 }
               }
             }

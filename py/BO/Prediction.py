@@ -8,8 +8,7 @@
 #    This is heavily based on machine learning algorithms.
 #
 from enum import Enum
-from json import loads as json_loads
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 import numpy as np  # type: ignore
 from sqlalchemy import func
@@ -24,7 +23,7 @@ from DB.CNNFeatureVector import (
     ObjectCNNFeatureVector,
 )
 from DB.Image import Image
-from DB.Job import Job, JobIDT, DBJobStateEnum
+from DB.Job import JobIDT, DBJobStateEnum
 from DB.Object import ObjectHeader, ObjectIDT
 from DB.Project import Project, ProjectIDT
 from DB.Sample import Sample
@@ -124,48 +123,18 @@ class DeepFeatures(object):
                 pass
         return ret
 
-    @staticmethod
-    def _active_prediction_jobs(session: Session, proj_id: ProjectIDT) -> List[Job]:
-        """
-        Return all active (Pending, Starting, or Running) Prediction jobs targeting `proj_id`.
-        """
-        active_jobs = (
-            session.query(Job)
-            .filter(
-                Job.id > 0,
-                Job.type == PredictForProject.JOB_TYPE,
-                Job.state.in_(
-                    (
-                        DBJobStateEnum.Pending,
-                        DBJobStateEnum.Starting,
-                        DBJobStateEnum.Running,
-                    )
-                ),
-            )
-            .all()
-        )
-        ret: List[Job] = []
-        for a_job in active_jobs:
-            if not a_job.params:
-                continue
-            try:
-                params = json_loads(a_job.params)
-            except ValueError:
-                continue
-            if params.get("req", {}).get("project_id") == proj_id:
-                ret.append(a_job)
-        return ret
-
     @classmethod
     def kill_existing_predictions(cls, session: Session, proj_id: ProjectIDT) -> int:
         """
-        Mark any active (Pending, Starting, or Running) Prediction job targeting `proj_id`
+        Mark any active (Pending, Starting, Running, or Asking) Prediction job targeting `proj_id`
         as killed (Error / KILLED_MESSAGE).
         Returns the number of killed jobs.
         """
         now = DateTime.now_time()
         killed = 0
-        for a_job in cls._active_prediction_jobs(session, proj_id):
+        for a_job in JobBO.find_jobs(
+            session, job_type=PredictForProject.JOB_TYPE, proj_id=proj_id
+        ):
             a_job.state = DBJobStateEnum.Error
             a_job.progress_msg = JobBO.KILLED_MESSAGE
             a_job.updated_on = now
@@ -183,8 +152,8 @@ class DeepFeatures(object):
         """
         Add a pending Prediction job for `proj_id` (with use_scn=True and others params).
         """
-        if cause == PredictionCause.MISSING_CNN and cls._active_prediction_jobs(
-            session, proj_id
+        if cause == PredictionCause.MISSING_CNN and JobBO.find_jobs(
+            session, job_type=PredictForProject.JOB_TYPE, proj_id=proj_id
         ):
             return None
 
