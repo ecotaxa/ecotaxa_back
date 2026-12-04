@@ -12,7 +12,7 @@ from API_models.simsearch import SimilaritySearchRsp
 from BO.ObjectSet import DescribedObjectSet
 from BO.Prediction import DeepFeatures, PredictionCause
 from BO.ProjectPrivilege import ProjectPrivilegeBO
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from DB.CNNFeatureVector import ObjectCNNFeatureVector
 from DB.Object import ObjectIDT
 from DB.Project import ProjectIDT
@@ -46,22 +46,22 @@ class SimilaritySearchForProject(Service):
         """
         Similarity search on a project.
         """
+        decision = self.rw_acl.enforce(
+            Subject(current_user), Action.READ, Resource.project(self.project_id)
+        )
+        project = decision.project
+        assert project is not None  # for mypy
         if current_user is None:
-            project = RightsBO.anonymous_wants(
-                self.ro_session, Action.READ, self.project_id
-            )
             # Anonymous can only see validated objects
             self.filters["statusfilter"] = "V"
             user_id: Optional[UserIDT] = -1
             can_launch_prediction = False
         else:
-            user, project = RightsBO.user_wants(
-                self.session, current_user, Action.READ, self.project_id
+            user_id = current_user
+            can_launch_prediction = decision.highest_priv in (
+                ProjectPrivilegeBO.ANNOTATE,
+                ProjectPrivilegeBO.MANAGE,
             )
-            user_id = user.id
-            can_launch_prediction = RightsBO.highest_right_on(
-                user, self.project_id
-            ) in (ProjectPrivilegeBO.ANNOTATE, ProjectPrivilegeBO.MANAGE)
 
         # Check that deep features are present for given project.
         ids_and_images = DeepFeatures.find_missing(

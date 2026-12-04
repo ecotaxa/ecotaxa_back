@@ -2375,7 +2375,7 @@ def set_project_predict_settings(
 @app_router.post(
     "/object_set/{project_id}/similarity_search/{object_id}",
     operation_id="get_object_set_similarity_search",
-    openapi_extra=access(Rules.PROJECT_ANNOTATE_OPT),
+    openapi_extra=access(Rules.PROJECT_READ),
     tags=["objects"],
     response_model=SimilaritySearchRsp,
 )

@@ -11,7 +11,6 @@ from typing import List, Dict, Tuple, Union
 
 from API_operations.helpers.Service import Service
 from BO.Project import ProjectBO
-from BO.Rights import Action, RightsBO
 from DB.Acquisition import AcquisitionIDT
 
 
@@ -97,9 +96,7 @@ class ProjectStatsFetcher(Service):
 
     def do_run(self, current_user_id: int) -> List[str]:
         # Security check
-        _user, project = RightsBO.user_wants(
-            self.session, current_user_id, Action.READ, self.prj_id
-        )
+        project = self.read_project(current_user_id, self.prj_id)
         # OK
         proj_bo = ProjectBO(project).enrich()
         ret = [proj_bo.title, str(OrderedDict(proj_bo.obj_free_cols))]
