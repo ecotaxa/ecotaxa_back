@@ -12,6 +12,7 @@ from data.Countries import countries_by_name
 from .helpers.DDL import (
     Boolean,
     ForeignKey,
+    Index,
     Integer,
     Sequence,
     String,
@@ -54,6 +55,7 @@ OrganizationIDListT = List[int]
 class PeopleOrganizationDirectory(str, Enum):
     orcid = "https://orcid.org/"
     edmo = "https://edmo.seadatanet.org/"
+    ror = "https://ror.org/"
 
 
 class Organization(Model):
@@ -63,6 +65,8 @@ class Organization(Model):
     )
     name: Mapped[str] = mapped_column(String(512), unique=True)
     directories: Mapped[str | None] = mapped_column(String(2000))
+    # lowercase email of who created it with the API, NULL for older ones
+    creator_email: Mapped[str | None] = mapped_column(String(255))
 
     def __str__(self):
         return "{0} ({1})".format(self.name, self.directories)
@@ -76,8 +80,8 @@ class Person(Model):
     country: Mapped[str | None] = mapped_column(String(50))
     orcid: Mapped[str | None] = mapped_column(String(20))
     type: Mapped[str] = mapped_column(String(10), nullable=False)
-    usercreationdate: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP, default=func.now()
+    usercreationdate: Mapped[datetime] = mapped_column(
+        TIMESTAMP, default=func.now(), server_default=func.now(), nullable=False
     )
     organization_id: Mapped[int | None] = mapped_column(
         INTEGER, ForeignKey("organizations.id")
@@ -113,6 +117,7 @@ class Guest(Person):
         user.country = self.country
         user.orcid = self.orcid
         user.usercreationdate = self.usercreationdate
+        user.usercreationreason = ""
         user.organization_id = self.organization_id
         return user
 
@@ -123,7 +128,9 @@ class User(Person):
     status_date: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     status_admin_comment: Mapped[str | None] = mapped_column(String(255))
     preferences: Mapped[str | None] = mapped_column(String(40000))
-    usercreationreason: Mapped[str | None] = mapped_column(String(1000))
+    usercreationreason: Mapped[str] = mapped_column(
+        String(1000), default="", server_default="", nullable=False
+    )
     # Mail status: True for verified, default NULL
     mail_status: Mapped[bool | None] = mapped_column(Boolean())
     # Date the mail status was set
@@ -254,4 +261,60 @@ class UserQuality(Model):
     password_strong: Mapped[bool] = mapped_column(Boolean())
     check_date: Mapped[datetime] = mapped_column(
         TIMESTAMP, default=func.now(), onupdate=func.now()
+    )
+
+
+class UserRefreshToken(Model):
+    """
+    Rotating refresh tokens, only their SHA-256 is stored.
+    All tokens descending from a single login share a family_id.
+    """
+
+    __tablename__ = "user_refresh_token"
+    id: Mapped[int] = mapped_column(
+        INTEGER, Sequence("seq_user_refresh_token"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer(),
+        ForeignKey(
+            "users.id", name="user_refresh_token_user_id_fkey", ondelete="CASCADE"
+        ),
+        index=True,
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    family_id: Mapped[str] = mapped_column(String(36), index=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP)
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP)
+    last_used_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    revoked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    replaced_by: Mapped[int | None] = mapped_column(
+        Integer(), ForeignKey("user_refresh_token.id", ondelete="SET NULL")
+    )
+    client_info: Mapped[str | None] = mapped_column(String(255))
+
+
+class UserOIDC(Model):
+    """
+    Link between a local account and an external OpenID Connect identity.
+
+    (issuer, subject) is the stable identity supplied by the provider: it does not
+    change when the user's email or name changes. The email is only used on first
+    login, to eventually adopt a passwordless account or a guest.
+    """
+
+    __tablename__ = "users_oidc"
+    id: Mapped[int] = mapped_column(
+        Integer, Sequence("seq_users_oidc"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer(),
+        ForeignKey("users.id", name="users_oidc_user_id_fkey", ondelete="CASCADE"),
+        index=True,
+    )
+    issuer: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(255))
+    created_on: Mapped[datetime] = mapped_column(TIMESTAMP, default=func.now())
+    last_login: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    __table_args__ = (
+        Index("ix_users_oidc_issuer_subject", "issuer", "subject", unique=True),
     )

@@ -5,24 +5,21 @@
 # Maintenance operations on the DB.
 #
 import datetime
-import os
-import shutil
 import time
 from dataclasses import dataclass
-from glob import glob
-from pathlib import Path
-from typing import Tuple, Any, List, Optional
+from typing import Tuple, Any, List
 
 from sqlalchemy import select, delete
 
 from API_operations.TaxoManager import CentralTaxonomyService
+from API_operations.Tokens import RefreshTokenService
 from API_operations.helpers.JobService import JobServiceBase, ArgsDict
 from BO.Job import JobBO
 from BO.Project import ProjectBO
 from BO.Rights import RightsBO
 from BO.Taxonomy import TaxonomyBO
 from DB.Acquisition import ACQ_PRJ_OFFSET
-from DB.Job import JobIDT, Job
+from DB.Job import JobIDT, Job, DBJobStateEnum
 from DB.Object import OBJ_PRJ_OFFSET, ObjectHeader, PREDICTED_CLASSIF_QUAL
 from DB.Prediction import PredictionHisto, Prediction
 from DB.Project import Project, ProjectIDListT
@@ -33,7 +30,6 @@ from DB.helpers import Result
 from DB.helpers import Session
 from DB.helpers.Direct import text
 from FS.TempDirForTasks import TempDirForTasks
-from FS.UserFilesDir import UserFilesDirectory
 from helpers.DynamicLogs import get_logger, LogsSwitcher
 
 logger = get_logger(__name__)
@@ -52,7 +48,6 @@ class NightlyJobService(JobServiceBase):
     def __init__(self) -> None:
         super().__init__()
         self.curr = 0
-        self.trashdirpattern = ""
 
     def init_args(self, args: ArgsDict) -> ArgsDict:
         """No job param"""
@@ -87,6 +82,7 @@ class NightlyJobService(JobServiceBase):
     def do_start(self) -> None:
         logger.info("Job starting")
         self.update_progress(0, "Starting")
+        files_cleanup_job_id = self._enqueue_files_cleanup()
         all_prj_ids = [
             proj_id for proj_id in self.ro_session.scalars(select(Project.projid))
         ]
@@ -102,8 +98,9 @@ class NightlyJobService(JobServiceBase):
         self.clean_old_jobs(76)
         self.clean_old_prediction_histo(78)
         self.clean_aborted_trainings(80)
-        const_status = self.check_consistency(82, 92)
-        self.users_files_maintenance(92, 97)
+        self.clean_refresh_tokens(81)
+        const_status = self.check_consistency(82, 97)
+        self._wait_for_files_cleanup(files_cleanup_job_id)
         if not const_status:
             self.set_job_result(
                 errors=["See log for consistency problems"], infos={"status": "error"}
@@ -112,6 +109,63 @@ class NightlyJobService(JobServiceBase):
             self.set_job_result(errors=[], infos={"status": "ok"})
         self.update_progress(100, "Done")
         logger.info("Job done")
+
+    def _enqueue_files_cleanup(self) -> JobIDT:
+        """Insert a FilesCleanup job directly so the scheduler can run it concurrently."""
+        cleanup_job = JobBO.create_job(self._get_owner_id(), "FilesCleanup", {})
+        self.session.add(cleanup_job)
+        self.session.flush()
+        cleanup_job_id = cleanup_job.id
+        self.session.commit()
+        logger.info("Queued FilesCleanup job #%d", cleanup_job_id)
+        return cleanup_job_id
+
+    def _wait_for_files_cleanup(self, cleanup_job_id: JobIDT) -> None:
+        """Wait for the queued FilesCleanup job to reach a terminal state."""
+        self.update_progress(97, f"Waiting for FilesCleanup job #{cleanup_job_id}")
+        deadline = time.monotonic() + 5 * 60
+        while True:
+            if time.monotonic() >= deadline:
+                logger.warning(
+                    "Timed out waiting for FilesCleanup job #%d after 5 minutes",
+                    cleanup_job_id,
+                )
+                return
+            cleanup_job = self.ro_session.execute(
+                select(Job.state, Job.progress_msg).where(Job.id == cleanup_job_id)
+            ).one_or_none()
+            self.ro_session.commit()
+            if time.monotonic() >= deadline:
+                logger.warning(
+                    "Timed out waiting for FilesCleanup job #%d after 5 minutes",
+                    cleanup_job_id,
+                )
+                return
+            if cleanup_job is None:
+                logger.warning(
+                    f"FilesCleanup job #{cleanup_job_id} disappeared before completion"
+                )
+                return
+            state, progress_msg = cleanup_job
+            if state == DBJobStateEnum.Finished:
+                logger.info("FilesCleanup job #%d completed", cleanup_job_id)
+                return
+            if state == DBJobStateEnum.Error:
+                logger.warning(
+                    f"FilesCleanup job #{cleanup_job_id} failed: {progress_msg}"
+                )
+                return
+            if state not in (
+                DBJobStateEnum.Pending,
+                DBJobStateEnum.Starting,
+                DBJobStateEnum.Running,
+            ):
+                logger.warning(
+                    f"FilesCleanup job #{cleanup_job_id} reached unexpected state "
+                    f"{state}"
+                )
+                return
+            time.sleep(min(1, max(0, deadline - time.monotonic())))
 
     def stats_progress_update(
         self, stage: str, start: int, chunk: ProjectIDListT, total: int, end: int
@@ -128,8 +182,7 @@ class NightlyJobService(JobServiceBase):
         """
         self.update_progress(start, "Pulling taxonomy updates from central")
         logger.info("Starting pull of taxonomy updates from central")
-        with CentralTaxonomyService() as sce:
-            ret = sce.pull_updates()
+        ret = CentralTaxonomyService.pull_updates_for(self.session, self.config)
         if ret.get("error"):
             logger.error(
                 "Pull of taxonomy updates from central failed: %s", ret["error"]
@@ -188,8 +241,9 @@ class NightlyJobService(JobServiceBase):
         """
         self.update_progress(start, "Pushing taxonomy stats to central")
         logger.info("Starting push of taxonomy stats to central")
-        with CentralTaxonomyService() as sce:
-            ret = sce.push_stats()
+        ret = CentralTaxonomyService.push_stats_for(
+            self.ro_session, self.session, self.config
+        )
         logger.info("Push of taxonomy stats to central done: %s", ret)
 
     def clean_old_jobs(self, start: int) -> None:
@@ -231,6 +285,11 @@ class NightlyJobService(JobServiceBase):
         if chunk:
             logger.info("Done for jobs %s", chunk)
         logger.info("Cleanup of old jobs done")
+
+    def clean_refresh_tokens(self, start: int) -> None:
+        self.update_progress(start, "Cleaning expired refresh tokens")
+        nb_deleted = RefreshTokenService.purge_expired_tokens(self.session)
+        logger.info("Cleaned %d refresh tokens", nb_deleted)
 
     def clean_old_prediction_histo(self, start: int) -> None:
         """
@@ -397,135 +456,6 @@ class NightlyJobService(JobServiceBase):
                 self.session.commit()
                 logger.info(" project %s has no more empty samples", str(prj))
         self.update_progress(end, "Empty samples deleted")
-
-    @staticmethod
-    def _delete_definitely(
-        loggerfilename: str, item: Path, tf: int, prefix: Optional[str] = None
-    ) -> None:
-        if prefix is None:
-            name = str(item)
-        else:
-            name = str(item).replace(prefix, "")
-        if item.is_dir():
-            try:
-                shutil.rmtree(item)
-                with open(loggerfilename, "a", encoding="utf-8") as loggerfile:
-                    loggerfile.write(
-                        "Directory '%s' removed '%s'\n" % (name, time.ctime(tf))
-                    )
-            except Exception as e:
-                logger.error("Error deleting directory '%s' '%s' ", name, str(e))
-        else:
-            try:
-                os.remove(item)
-                with open(loggerfilename, "a", encoding="utf-8") as loggerfile:
-                    loggerfile.write(
-                        "File '%s' removed '%s'\n" % (name, time.ctime(tf))
-                    )
-            except Exception as e:
-                logger.error("Error deleting file '%s' '%s' ", name, str(e))
-
-    def users_files_maintenance(self, start: int, end: int) -> None:
-        """
-        delete users directories older than TIME_TO_LIVE
-        """
-        logger.info("Start Users Files Maintenance")
-        self.update_progress(start, "User Files Maintenance")
-        timelive = self.config.get_time_to_live()
-        if int(timelive) >= 1:
-            # 10 times less for trash to live
-            trashlive = int(timelive) / 10
-            if trashlive < 1:
-                trashlive = 1
-        else:
-            # keep at least one day
-            return None
-        time_to_live = int(timelive) * 3600 * 24  # in seconds
-        trash_to_live = trashlive * 3600 * 24  # in seconds
-        usersfiles = self.config.get_users_files_dir()
-        users_files_dir = usersfiles
-        # loggerfilename - file in root users myfiles where deletions are logged ( too long for the main job log)
-        today = datetime.datetime.now()
-        loggerfilename = "%s/%s-users_files_maintenance.log" % (
-            users_files_dir,
-            today.strftime("%Y-%m-%d"),
-        )
-        logger.info("Starting removing directories older than %s day(s)", str(timelive))
-        logger.info(
-            "Log file: %s",
-            "%s-users_files_maintenance.log" % today.strftime("%Y-%m-%d"),
-        )
-        now = time.time()
-        old = now - time_to_live
-        old = int(old)
-        trashtime = now - trash_to_live
-        td = time.ctime(old)
-        logger.info("Find and remove directories created before %s", str(td))
-        userdirpattern = UserFilesDirectory.USER_DIR_PATTERN.replace("%d", "")
-        self.trashdirpattern = UserFilesDirectory.TRASH_DIRECTORY.replace("%d", "")
-        # remove trashed dir and files older than trash_to_live
-        for entry in glob(
-            users_files_dir
-            + os.path.sep
-            + userdirpattern
-            + "*"
-            + os.path.sep
-            + self.trashdirpattern
-            + "*"
-            + os.path.sep
-            + "*"
-        ):
-            item = Path(entry)
-            tf = int(os.path.getctime(item))
-            if tf < trashtime:
-                self._delete_definitely(loggerfilename, item, tf, users_files_dir)
-        # bottom to top scandir
-        for entry in glob(users_files_dir + os.path.sep + userdirpattern + "*"):
-            item = Path(entry)
-            if not item.is_dir():
-                continue
-            pathtodelete = []
-            for root, dirs, files in os.walk(entry, topdown=False):
-                for a_dir in dirs:
-                    if a_dir.startswith(self.trashdirpattern):
-                        continue
-                    dirpath = Path(root).joinpath(a_dir)
-                    ptime = int(os.path.getctime(dirpath))
-                    if ptime < old:
-                        candelete = self._can_delete_dir(
-                            str(dirpath), old, self.trashdirpattern
-                        )
-                        if candelete:
-                            todel: Tuple[Path, int] = (dirpath, ptime)
-                            pathtodelete.append(todel)
-
-            for dirpath, ptime in pathtodelete:
-                self._delete_definitely(
-                    loggerfilename,
-                    dirpath,
-                    ptime,
-                    users_files_dir,
-                )
-        logger.info("End removing directories older than %s day(s)", str(timelive))
-        self.update_progress(end, "Users Files Maintenance terminated")
-        return None
-
-    @staticmethod
-    def _can_delete_dir(startpath: str, ptime: int, excluded: str) -> bool:
-        for root, dirs, files in os.walk(startpath, topdown=True):
-            for a_file in files:
-                filepath = Path(root).joinpath(a_file)
-                tf = int(os.path.getctime(filepath))
-                if tf >= ptime:
-                    return False
-            for a_dir in dirs:
-                if a_dir.startswith(excluded):
-                    continue
-                dirpath = Path(root).joinpath(a_dir)
-                tf = int(os.path.getctime(dirpath))
-                if tf >= ptime:
-                    return False
-        return True
 
 
 @dataclass

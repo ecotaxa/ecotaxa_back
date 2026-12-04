@@ -6,10 +6,10 @@ from random import random
 
 import pytest
 from API_operations.helpers.JobService import JobServiceBase, ArgsDict
-from BG_operations.JobScheduler import JobScheduler
-from helpers.DynamicLogs import get_logger, LogsSwitcher, logger_nullify_after_fork
+from BG_operations.JobsManager import JobsManager
+from helpers.DynamicLogs import get_logger, LogsSwitcher, rewire_loggers_after_fork
 
-from tests.credentials import ADMIN_USER_ID
+from tests.credentials import ADMIN_USER_ID, ADMIN_AUTH
 from tests.api_wrappers import api_wait_for_stable_job
 
 logger = get_logger(__name__)
@@ -38,16 +38,13 @@ class FakeRandomJob(JobServiceBase):
 
 def launchSchedulerSubProcess():
     # Release DB-related resources, which cannot be shared with other process
-    from API_operations.helpers.Service import Service
-
-    Service.re_init_after_fork()
-    logger_nullify_after_fork()
-    JobScheduler.launch_at_interval(0.01)
+    rewire_loggers_after_fork()
+    JobsManager.launch_at_interval(0.01)
     while True:
         time.sleep(10)
     # time.sleep(30)
-    # JobScheduler.shutdown()
-    # assert JobScheduler.is_sane_on_shutdown()
+    # JobsManager.shutdown()
+    # assert JobsManager.is_sane_on_shutdown()
 
 
 # It's quite long to run so comment out or remove below line to execute
@@ -57,7 +54,7 @@ def test_log_file_exists_if_job_exists(fastapi):
     # What was randomly seen is the message in https://github.com/ecotaxa/ecotaxa_front/issues/688:
     #     File "/usr/lib/python3.8/threading.py", line 890, in _bootstrap self._bootstrap_inner()
     #     File "/usr/lib/python3.8/threading.py", line 932, in _bootstrap_inner self.run()
-    #     File "/app/BG_operations/JobScheduler.py", line 40, in run sce.run_in_background()
+    #     File "/app/BG_operations/JobsManager.py", line 40, in run sce.run_in_background()
     #     File "/app/API_operations/helpers/JobService.py", line 72, in run_in_background self.do_background()
     #     File "/app/API_operations/imports/Import.py", line 71, in do_background with LogsSwitcher(self):
     #     File "/app/helpers/DynamicLogs.py", line 81, in enter self.switch()
@@ -69,7 +66,7 @@ def test_log_file_exists_if_job_exists(fastapi):
     # And more funny, a message in the log file indicating it cannot create the log file.
     #     File "/usr/lib/python3.8/threading.py", line 890, in _bootstrap self._bootstrap_inner()
     #     File "/usr/lib/python3.8/threading.py", line 932, in _bootstrap_inner self.run()
-    #     File "/app/BG_operations/JobScheduler.py", line 39, in run sce.run_in_background()
+    #     File "/app/BG_operations/JobsManager.py", line 39, in run sce.run_in_background()
     #     File "/app/API_operations/helpers/JobService.py", line 76, in run_in_background self.do_background()
     #     File "/app/API_operations/admin/NightlyJob.py", line 54, in do_background with LogsSwitcher(self):
     #     File "/app/helpers/DynamicLogs.py", line 85, in __enter__ self.switch()
@@ -81,10 +78,10 @@ def test_log_file_exists_if_job_exists(fastapi):
     # Note: both problems occur in the job runner thread.
 
     # Shutdown the default scheduler which is too slow and single
-    JobScheduler.shutdown()
-    JobScheduler.do_run.wait()
-    assert JobScheduler.the_runner is None
-    assert JobScheduler.the_timer is None
+    JobsManager.shutdown()
+    JobsManager.do_run.wait()
+    assert JobsManager.the_runner is None
+    assert JobsManager.the_timer is None
     # Cleanup any previous run
     for jt in database.jobs_dir.glob("task*"):
         shutil.rmtree(jt)
@@ -119,3 +116,54 @@ def test_log_file_exists_if_job_exists(fastapi):
     for p in sub_processes:
         p.kill()
         p.join()
+
+
+class DummyResultJob(JobServiceBase):
+    JOB_TYPE = "DummyResult"
+
+    def init_args(self, args: ArgsDict) -> ArgsDict:
+        return args
+
+    def do_background(self) -> None:
+        pass
+
+
+def test_set_job_result_done_msg(fastapi):
+    with DummyResultJob() as job:
+        job.create_job(DummyResultJob.JOB_TYPE, ADMIN_USER_ID)
+        job.set_job_result(errors=[], infos={"k": "v"})
+        job_dict = fastapi.get(f"/jobs/{job.job_id}/", headers=ADMIN_AUTH).json()
+        assert (
+            job_dict["state"],
+            job_dict["progress_pct"],
+            job_dict["progress_msg"],
+        ) == ("F", 100, "Done")
+
+    with DummyResultJob() as job:
+        job.create_job(DummyResultJob.JOB_TYPE, ADMIN_USER_ID)
+        job.set_job_result(errors=[], infos={"k": "v"}, done_msg=", with 2 warnings")
+        job_dict = fastapi.get(f"/jobs/{job.job_id}/", headers=ADMIN_AUTH).json()
+        assert (
+            job_dict["state"],
+            job_dict["progress_pct"],
+            job_dict["progress_msg"],
+        ) == ("F", 100, "Done, with 2 warnings")
+
+    with DummyResultJob() as job:
+        job.create_job(DummyResultJob.JOB_TYPE, ADMIN_USER_ID)
+        job.set_job_result(errors=[], infos={"k": "v"}, done_msg="")
+        job_dict = fastapi.get(f"/jobs/{job.job_id}/", headers=ADMIN_AUTH).json()
+        assert (
+            job_dict["state"],
+            job_dict["progress_pct"],
+            job_dict["progress_msg"],
+        ) == ("F", 100, "Done")
+
+    with DummyResultJob() as job:
+        job.create_job(DummyResultJob.JOB_TYPE, ADMIN_USER_ID)
+        job.set_job_result(errors=["boom"], infos={}, done_msg="ignored")
+        job_dict = fastapi.get(f"/jobs/{job.job_id}/", headers=ADMIN_AUTH).json()
+        assert (
+            job_dict["state"],
+            job_dict["progress_msg"],
+        ) == ("E", "1 error(s) during run")

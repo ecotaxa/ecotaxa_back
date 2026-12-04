@@ -13,6 +13,7 @@ from BO.User import (
     SHORT_TOKEN_AGE,
     PROFILE_TOKEN_AGE,
 )
+from BO.Project import TITLE_REGEXP, TITLE_REGEXP_DESCRIPTION
 from DB.TaxoRecast import RecastOperation
 from DB.User import UserStatus
 from DB.User import UserType, PeopleOrganizationDirectory
@@ -21,6 +22,31 @@ from helpers.pydantic import BaseModel, Field
 FORMULAE = """subsample_coef: 1/ssm.sub_part
 total_water_volume: sam.tot_vol/1000
 individual_volume: 4.0/3.0*math.pi*(math.sqrt(obj.area/math.pi)*ssm.pixel_size)**3"""
+
+DEFAULT_MIMETYPES = [
+    "application/zip",
+    "application/gzip",
+    "application/x-tar",
+    "text/plain",
+    "text/csv",
+    "text/tab-separated-values",
+    "image/jpeg",
+    "image/png",
+    "image/x-png",
+    "image/gif",
+    "image/tiff",
+]
+
+DEFAULT_ARCHIVES = [
+    "zip",
+    "tar",
+    "gzip",
+    "tar.gz",
+    "tgz",
+    "tar.bz2",
+    "tar.xz",
+    "gz",
+]
 
 
 class Constants(BaseModel):
@@ -77,7 +103,7 @@ class Constants(BaseModel):
         examples=[{"blocked": -1, "inactive": 0, "active": 1, "pending": 2}],
     )
     user_type: Dict[str, str] = Field(
-        title="User status",
+        title="User type",
         description="Application User type values",
         default={st.name: st.value for st in UserType},
         examples=[{"guest": "guest"}],
@@ -86,6 +112,11 @@ class Constants(BaseModel):
         title="Password regexp",
         description=USER_PWD_REGEXP_DESCRIPTION,
         default=USER_PWD_REGEXP,
+    )
+    title_regexp: str = Field(
+        title="Title regexp",
+        description="Project and collection title: " + TITLE_REGEXP_DESCRIPTION,
+        default=TITLE_REGEXP,
     )
     email_verification: bool = Field(
         title="Account email verification",
@@ -135,12 +166,12 @@ class Constants(BaseModel):
     accepted_mime_types: List[str] = Field(
         title="Accepted mime types",
         description="File import and My Files, list of accepted mime types",
-        default=[],
+        default=DEFAULT_MIMETYPES,
     )
     archive_extensions: List[str] = Field(
         title="Accepted archive extensions",
         description="File import and My Files, list of accepted archive extensions",
-        default=[],
+        default=DEFAULT_ARCHIVES,
     )
     all_in_one: bool = Field(
         title="All in One",

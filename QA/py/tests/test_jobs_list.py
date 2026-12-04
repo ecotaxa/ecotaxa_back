@@ -167,3 +167,65 @@ def test_list_jobs_filtering(fastapi):
     assert rsp.status_code == 200
     jobs = rsp.json()
     assert len(jobs) == 2
+
+
+def test_count_unfinished_prediction_jobs(fastapi, no_scheduler):
+    from json import dumps
+
+    from API_operations.helpers.Service import Service
+    from DB.Job import Job
+    from helpers import DateTime
+
+    clear_all_jobs()
+    now = DateTime.now_time()
+    project_id = 424242
+    other_project_id = 434343
+
+    def _add_job(job_type: str, state: DBJobStateEnum, prj_id: int) -> int:
+        with Service() as sce:
+            job = Job(
+                owner_id=ADMIN_USER_ID,
+                type=job_type,
+                state=state,
+                params=dumps({"req": {"project_id": prj_id}}),
+                creation_date=now,
+                updated_on=now,
+            )
+            sce.session.add(job)
+            sce.session.commit()
+            return job.id
+
+    try:
+        # Unfinished states are counted
+        for state in (
+            DBJobStateEnum.Pending,
+            DBJobStateEnum.Starting,
+            DBJobStateEnum.Running,
+            DBJobStateEnum.Asking,
+        ):
+            _add_job("Prediction", state, project_id)
+        # Finished and Error are not counted
+        _add_job("Prediction", DBJobStateEnum.Finished, project_id)
+        _add_job("Prediction", DBJobStateEnum.Error, project_id)
+        # Other projects and other job types are not counted
+        _add_job("Prediction", DBJobStateEnum.Pending, other_project_id)
+        _add_job("TypeA", DBJobStateEnum.Pending, project_id)
+
+        url = f"/jobs/unfinished_predictions?project_id={project_id}"
+        rsp = fastapi.get(url, headers=ADMIN_AUTH)
+        assert rsp.status_code == 200, rsp.text
+        assert rsp.json() == 4
+
+        # Any authenticated user is allowed, regardless of rights on the project
+        rsp = fastapi.get(url, headers=CREATOR_AUTH)
+        assert rsp.status_code == 200, rsp.text
+        assert rsp.json() == 4
+
+        # A project with no unfinished Prediction job counts 0
+        rsp = fastapi.get(
+            "/jobs/unfinished_predictions?project_id=999999", headers=ADMIN_AUTH
+        )
+        assert rsp.status_code == 200, rsp.text
+        assert rsp.json() == 0
+    finally:
+        clear_all_jobs()

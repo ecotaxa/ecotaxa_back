@@ -40,7 +40,7 @@ class UserValidation(object):
         # email verification
         config = Config()
         # unset status field "active" value if major modification is done by anyone except users admin
-        # 0 email - 1 pwd - 2 - dns - 3 port
+        # SENDER_ACCOUNT CSV: 0: sender email, 1: password (optional for plain SMTP), 2: host, [3: smtp port, 4: imap port, 5: login user]
         self.sender_account = str(config.get_sender_account() or "").split(",")
         self._mailservice_salt = config.get_mailservice_salt()
         self._mail_provider = MailProvider(
@@ -50,8 +50,8 @@ class UserValidation(object):
             PROFILE_TOKEN_AGE,
             config.get_add_ticket(),
         )
-        self.secret_key = str(config.get_cnf("MAILSERVICE_SECRET_KEY") or "")
-        self.app_instance_id = str(config.get_cnf("INSTANCE_ID") or "EcoTaxa.01")
+        self.secret_key = str(config.get_mailservice_secret_key() or "")
+        self.app_instance_id = str(config.get_instance_id())
         self._request_url = str(config.get_account_validation_url())
 
     # call to request email_verification - validation method is by sending an email with a token

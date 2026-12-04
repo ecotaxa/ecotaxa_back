@@ -11,6 +11,7 @@ from API_models.subset import SubsetReq, SubsetRsp, LimitMethods, GroupDefinitio
 from BO.Bundle import InBundle
 from BO.Mappings import ProjectMapping
 from BO.ObjectSet import DescribedObjectSet, EnumeratedObjectSet, ObjectIDListT
+from BO.Prediction import DeepFeatures, PredictionCause, PREDICTION_REGEN_MSG
 from BO.Project import ProjectBO
 from BO.Rights import RightsBO, Action
 from BO.TSVFile import TSVFile
@@ -28,7 +29,7 @@ from DB.Object import (
 from DB.Process import Process
 from DB.Project import Project
 from DB.Sample import Sample
-from DB.helpers import Result
+from DB.helpers import Result, SQL
 from DB.helpers.Bean import bean_of, Bean
 from DB.helpers.DBWriter import DBWriter
 from DB.helpers.Direct import text
@@ -126,9 +127,19 @@ class SubsetServiceOnProject(JobServiceOnProjectBase):
 
         # Recompute stats and so on
         ProjectBO.do_after_load(self.session, self.dest_prj.projid)
+        pred_job_id = DeepFeatures.enqueue_prediction_to_generate(
+            self.session,
+            self.dest_prj.projid,
+            self._get_owner_id(),
+            cause=PredictionCause.OBJECTS_ADDED,
+        )
         self.session.commit()
 
-        self.set_job_result(errors=[], infos={"rowcount": len(self.to_clone)})
+        self.set_job_result(
+            errors=[],
+            infos={"rowcount": len(self.to_clone)},
+            done_msg=PREDICTION_REGEN_MSG if pred_job_id else None,
+        )
 
     def _do_clone(self) -> None:
         """
@@ -424,7 +435,12 @@ class SubsetServiceOnProject(JobServiceOnProjectBase):
         logger.info("SQL=%s", sql)
         logger.info("SQLParam=%s", params)
 
-        res: Result = self.ro_session.execute(text(sql), params)
+        res: Result = self.ro_session.execute(
+            text(sql).execution_options(
+                stream_results=True, max_row_buffer=SQL.DB_CHUNK_SIZE * 40  # 1 column
+            ),
+            params,
+        )
         ids = [r for r, in res]
         logger.info("There are %d IDs", len(ids))
 

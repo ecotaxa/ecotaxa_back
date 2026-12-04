@@ -7,13 +7,15 @@
 # A prediction is the output of an automatic classification process.
 #    This is heavily based on machine learning algorithms.
 #
-from typing import Dict
+from enum import Enum
+from typing import Dict, Optional
 
 import numpy as np  # type: ignore
-
-# from numpy import ndarray
 from sqlalchemy import func
 
+from API_models.prediction import PredictionReq
+from API_operations.Prediction import PredictForProject
+from BO.Job import JobBO
 from DB.Acquisition import Acquisition
 from DB.CNNFeatureVector import (
     # N_DEEP_FEATURES,
@@ -21,20 +23,28 @@ from DB.CNNFeatureVector import (
     ObjectCNNFeatureVector,
 )
 from DB.Image import Image
+from DB.Job import JobIDT, DBJobStateEnum
 from DB.Object import ObjectHeader, ObjectIDT
-from DB.Project import ProjectIDT
+from DB.Project import Project, ProjectIDT
 from DB.Sample import Sample
-from DB.helpers import Session
-
-# from DB.helpers.DBWriter import DBWriter
+from DB.User import UserIDT
+from DB.helpers import Session, SQL
 from DB.helpers.ORM import and_
-
-# from DB.helpers.Postgres import BIGINT
+from helpers import DateTime
 from helpers.DynamicLogs import get_logger
 
-# from sqlalchemy.dialects.postgresql import ARRAY
-
 logger = get_logger(__name__)
+
+
+class PredictionCause(str, Enum):
+    MISSING_CNN = "missing_cnn"  # It was found that some CNNs were missing
+    OBJECTS_ADDED = (
+        "objects_added"  # It's known that some objects were added without their CNNs
+    )
+    CNN_SETUP_CHANGED = "cnn_setup_changed"  # CNN setup changed for the project
+
+
+PREDICTION_REGEN_MSG = ", an empty Prediction now generates deep features"
 
 
 class DeepFeatures(object):
@@ -103,6 +113,7 @@ class DeepFeatures(object):
         qry = qry.filter(ObjectCNNFeatureVector.objcnnid == None)  # SQLAlchemy
         if not fast:
             qry = qry.order_by(ObjectHeader.objid, Image.imgrank)
+            qry = qry.yield_per(SQL.DB_CHUNK_SIZE * 10)  # 3 columns
         if fast:
             # We don't need the whole list to check that some are missing
             qry = qry.limit(10)
@@ -114,6 +125,83 @@ class DeepFeatures(object):
             else:  # Only pick the first image
                 pass
         return ret
+
+    @classmethod
+    def kill_existing_predictions(cls, session: Session, proj_id: ProjectIDT) -> int:
+        """
+        Mark any active (Pending, Starting, Running, or Asking) Prediction job targeting `proj_id`
+        as killed (Error / KILLED_MESSAGE).
+        Returns the number of killed jobs.
+        """
+        now = DateTime.now_time()
+        killed = 0
+        for a_job in JobBO.find_jobs(
+            session, job_type=PredictForProject.JOB_TYPE, proj_id=proj_id
+        ):
+            a_job.state = DBJobStateEnum.Error
+            a_job.progress_msg = JobBO.KILLED_MESSAGE
+            a_job.updated_on = now
+            killed += 1
+        return killed
+
+    @classmethod
+    def enqueue_prediction(
+        cls,
+        session: Session,
+        proj_id: ProjectIDT,
+        user_id: UserIDT,
+        cause: PredictionCause,
+    ) -> Optional[JobIDT]:
+        """
+        Add a pending Prediction job for `proj_id` (with use_scn=True and others params).
+        """
+        if cause == PredictionCause.MISSING_CNN and JobBO.find_jobs(
+            session, job_type=PredictForProject.JOB_TYPE, proj_id=proj_id
+        ):
+            return None
+
+        req = PredictionReq(
+            project_id=proj_id,
+            source_project_ids=[proj_id],
+            learning_limit=None,
+            features=[],
+            categories=[0],
+            use_scn=True,
+            pre_mapping={},
+        )
+        args = {
+            "req": req.model_dump(),
+            "filters": {},
+        }
+        new_job = JobBO.create_job(user_id, "Prediction", args)
+        session.add(new_job)
+        session.flush([new_job])
+        return new_job.id
+
+    @classmethod
+    def enqueue_prediction_to_generate(
+        cls,
+        session: Session,
+        proj_id: ProjectIDT,
+        user_id: UserIDT,
+        cause: PredictionCause,
+    ) -> Optional[JobIDT]:
+        """
+        If `cause` is `PredictionCause.CNN_SETUP_CHANGED`, kill any active Prediction
+        jobs targeting `proj_id` and delete all existing CNN features for `proj_id`.
+        Then, if the project has a CNN network configured and at least one object is
+        missing CNN features, enqueue a pending Prediction job.
+        """
+        if cause == PredictionCause.CNN_SETUP_CHANGED:
+            cls.kill_existing_predictions(session, proj_id)
+            # Delete CNN features, which depend on the CNN network and image position
+            cls.delete_all(session, proj_id)
+        project = session.get(Project, proj_id)
+        if project is None or not project.cnn_network_id:
+            return None
+        if not cls.find_missing(session, proj_id, fast=True):
+            return None
+        return cls.enqueue_prediction(session, proj_id, user_id, cause=cause)
 
     # Now in ecotaxa_ML_back
     # @classmethod

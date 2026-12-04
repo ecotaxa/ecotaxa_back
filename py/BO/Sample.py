@@ -7,7 +7,7 @@
 # A Sample BO + enumerated set of Sample(s)
 #
 from dataclasses import dataclass
-from typing import List, ClassVar, Optional, Sequence
+from typing import List, ClassVar, Optional, Sequence, Tuple, Dict, Any
 
 from DB.Object import (
     VALIDATED_CLASSIF_QUAL,
@@ -84,7 +84,7 @@ class SampleBO(MappedEntity):
     MAPPING_IN_PROJECT: ClassVar = "sample_mappings"
 
     def __init__(self, session: Session, sample_id: SampleIDT):
-        super().__init__(session)
+        super().__init__()
         self.sample = session.get(Sample, sample_id)
 
     def __getattr__(self, item):
@@ -107,12 +107,106 @@ class DescribedSampleSet(object):
         """
         Return filtered samples from description.
         TODO: No free columns value so far.
+        Project ids go as a single array parameter: an IN list costs one bind parameter
+        per project (DB driver limit of 65535), and no join with projects is needed.
         """
         qry = select(Sample)
-        qry = qry.join(Sample, Project.all_samples)
-        qry = qry.filter(Project.projid.in_(self.prj_ids))
-        qry = qry.filter(Sample.orig_id.ilike(self.pattern))
+        qry = qry.where(Sample.projid == any_(self.prj_ids))
+        qry = qry.where(Sample.orig_id.ilike(self.pattern))
         return self._session.scalars(qry).fetchall()
+
+
+@dataclass()
+class SampleMapPoint:
+    """
+    A point of the samples map: one sample, or the samples of a lat/lon grid cell.
+    """
+
+    lat: float
+    lon: float
+    nb_samples: int
+    sample_id: SampleIDT
+    project_ids: List[int]
+
+
+class SampleMapPoints(object):
+    """
+    The located samples of a set of projects, inside an optional lat/lon box, for a map.
+    Every sample when they are few, else grouped by lat/lon rounded to a number of decimals.
+    """
+
+    def __init__(
+        self,
+        session: Session,
+        prj_ids: ProjectIDListT,
+        north: Optional[float],
+        south: Optional[float],
+        west: Optional[float],
+        east: Optional[float],
+    ):
+        self._session = session
+        self.prj_ids = prj_ids
+        self.north, self.south, self.west, self.east = north, south, west, east
+
+    def _where(self) -> Tuple[str, Dict[str, Any]]:
+        """The common filter: projects, coordinates present, inside the box. A missing bound doesn't filter."""
+        conds = [
+            "projid = ANY(:prj)",
+            "latitude IS NOT NULL",
+            "longitude IS NOT NULL",
+        ]
+        params: Dict[str, Any] = {"prj": list(self.prj_ids)}
+        if self.north is not None:
+            conds.append("latitude <= :north")
+            params["north"] = self.north
+        if self.south is not None:
+            conds.append("latitude >= :south")
+            params["south"] = self.south
+        if self.west is not None and self.east is not None and self.west > self.east:
+            # box across the antimeridian
+            conds.append("(longitude >= :west OR longitude <= :east)")
+            params["west"], params["east"] = self.west, self.east
+        else:
+            if self.west is not None:
+                conds.append("longitude >= :west")
+                params["west"] = self.west
+            if self.east is not None:
+                conds.append("longitude <= :east")
+                params["east"] = self.east
+        return " AND ".join(conds), params
+
+    def points(self, max_samples: int, precision: int) -> List[SampleMapPoint]:
+        """
+        Every sample if they are at most max_samples, else one point per cell of lat/lon rounded
+        to precision decimals, with its number of samples, its lowest sample id and its projects.
+        """
+        if len(self.prj_ids) == 0:
+            return []
+        where, params = self._where()
+        nb = self._session.execute(
+            text("SELECT count(*) FROM samples WHERE " + where), params
+        ).scalar_one()
+        if nb <= max_samples:
+            sql = (
+                "SELECT latitude, longitude, 1, sampleid, ARRAY[projid]"
+                "  FROM samples WHERE " + where + " ORDER BY sampleid"
+            )
+        else:
+            params["prec"] = precision
+            sql = (
+                "SELECT round(latitude::numeric, :prec)::float8,"
+                "       round(longitude::numeric, :prec)::float8,"
+                "       count(*), min(sampleid),"
+                "       array_agg(DISTINCT projid ORDER BY projid)"
+                "  FROM samples WHERE " + where + " GROUP BY 1, 2 ORDER BY 4"
+            )
+        res = self._session.execute(text(sql), params)
+        return [
+            SampleMapPoint(
+                lat=lat, lon=lon, nb_samples=cnt, sample_id=sid, project_ids=list(prjs)
+            )
+            for lat, lon, cnt, sid, prjs in res
+        ]
 
 
 class EnumeratedSampleSet(MappedTable):

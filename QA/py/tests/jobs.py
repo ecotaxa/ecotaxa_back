@@ -10,7 +10,7 @@ from tests.credentials import ADMIN_AUTH
 JOB_REPLY_URL = "/jobs/{job_id}/answer"
 
 
-def check_job_ok(job):
+def check_job_ok(job, expected_msg: str = "Done"):
     if job.state != DBJobStateEnum.Finished:
         if job.state == DBJobStateEnum.Asking:
             print("? " + str(job.question))
@@ -19,7 +19,7 @@ def check_job_ok(job):
     assert (job.state, job.progress_pct, job.progress_msg) == (
         DBJobStateEnum.Finished,
         100,
-        "Done",
+        expected_msg,
     ), "Actual:" + str((job.state, job.progress_pct, job.progress_msg))
 
 
@@ -50,3 +50,24 @@ def clear_all_jobs():
     with JobCRUDService() as sce:
         sce.session.execute(text("DELETE FROM job"))
         sce.session.commit()
+
+
+def get_pending_prediction_jobs(proj_id: int) -> List[int]:
+    from json import loads as json_loads
+    from DB.Job import Job
+
+    with JobCRUDService() as sce:
+        jobs = (
+            sce.ro_session.query(Job)
+            .filter(
+                Job.id > 0,
+                Job.type == "Prediction",
+                Job.state == DBJobStateEnum.Pending,
+            )
+            .all()
+        )
+        return [
+            j.id
+            for j in jobs
+            if j.params and json_loads(j.params).get("req", {}).get("project_id") == proj_id
+        ]
