@@ -4094,6 +4094,45 @@ COMMIT;
 
 BEGIN;
 
+-- Running upgrade 6931948c8071 -> 3b876b1e9eea
+
+DELETE
+FROM obj_cnn_features_vector ocv
+    USING projects prj
+        JOIN samples sam ON sam.projid = prj.projid
+        JOIN acquisitions acq ON acq.acq_sample_id = sam.sampleid
+        JOIN obj_head obh ON obh.acquisid = acq.acquisid
+WHERE prj.cnn_network_id IN (
+                             'zoocam',
+                             'uvp5ccelter_group2',
+                             'uvp5ccelter_group1',
+                             'flowcam_macro_2024-04_beta',
+                             'SCN_flowcam_group1'
+    )
+  AND ocv.objcnnid = obh.objid;
+
+UPDATE projects
+SET cnn_network_id = CASE cnn_network_id
+                         WHEN 'zoocam' THEN 'io_zoocam_2022-04-06'
+                         WHEN 'uvp5ccelter_group2' THEN 'io_UVP5SD-2024-01'
+                         WHEN 'uvp5ccelter_group1' THEN 'io_UVP5SD-2024-01'
+                         WHEN 'flowcam_macro_2024-04_beta' THEN 'io_flowcam_macro_2024-04'
+                         WHEN 'SCN_flowcam_group1' THEN 'io_flowcam'
+    END
+WHERE cnn_network_id IN (
+                         'zoocam',
+                         'uvp5ccelter_group2',
+                         'uvp5ccelter_group1',
+                         'flowcam_macro_2024-04_beta',
+                         'SCN_flowcam_group1'
+    );
+
+UPDATE alembic_version SET version_num='3b876b1e9eea' WHERE alembic_version.version_num = '6931948c8071';
+
+COMMIT;
+
+BEGIN;
+
 -- Running upgrade 3b876b1e9eea -> 6a457fe960c1
 
 -- SQL port of the "match by instrument" rules of new_cnns_for_ecotaxa.R, applied only to the projects
