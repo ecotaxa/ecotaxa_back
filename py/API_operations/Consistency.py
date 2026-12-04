@@ -8,7 +8,6 @@
 from typing import List, Any
 
 from BO.ProjectTidying import ProjectTopology
-from BO.Rights import RightsBO, Action
 from DB.Acquisition import Acquisition
 from DB.Object import ObjectHeader, ObjectFields
 from DB.Project import Project
@@ -35,7 +34,7 @@ class ProjectConsistencyChecker(Service):
 
     def do_run(self, current_user_id: int) -> List[str]:
         # Security check
-        RightsBO.user_wants(self.session, current_user_id, Action.READ, self.prj_id)
+        self.read_project(current_user_id, self.prj_id)
         # OK
         ret = []
         # TODO: Permissions

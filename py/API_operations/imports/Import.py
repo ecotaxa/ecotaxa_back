@@ -15,7 +15,7 @@ from BO.Classification import ClassifIDT
 from BO.Job import JobBO
 from BO.Mappings import ProjectMapping
 from BO.Project import ProjectBO
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from BO.Taxonomy import TaxonomyBO
 from BO.User import UserBO
 from BO.helpers.ImportHelpers import ImportHow, ImportDiagnostic, ImportWhere
@@ -66,7 +66,9 @@ class FileImport(ImportServiceBase):
         Initial run, basically just create the job.
         """
         # Security check
-        RightsBO.user_wants(self.session, current_user_id, Action.ANNOTATE, self.prj_id)
+        self.rw_acl.enforce(
+            Subject(current_user_id), Action.ANNOTATE, Resource.project(self.prj_id)
+        )
         self._no_extraction_inside_throw(current_user_id)
         # OK, go background straight away
         self.create_job(self.JOB_TYPE, current_user_id)

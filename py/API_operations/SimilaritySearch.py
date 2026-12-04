@@ -9,7 +9,7 @@ from API_models.filters import ProjectFiltersDict
 from API_models.simsearch import SimilaritySearchRsp
 from BO.ObjectSet import DescribedObjectSet
 from BO.Prediction import DeepFeatures
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from DB.CNNFeatureVector import ObjectCNNFeatureVector
 from DB.Object import ObjectIDT
 from DB.Project import ProjectIDT
@@ -42,9 +42,10 @@ class SimilaritySearchForProject(Service):
         """
         Similarity search on a project.
         """
-        _user, project = RightsBO.user_wants(
-            self.session, current_user, Action.ANNOTATE, self.project_id
-        )
+        project = self.rw_acl.enforce(
+            Subject(current_user), Action.ANNOTATE, Resource.project(self.project_id)
+        ).project
+        assert project is not None  # for mypy
 
         # Check that deep features are present for given project.
         ids_and_images = DeepFeatures.find_missing(

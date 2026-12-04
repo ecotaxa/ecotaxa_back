@@ -14,7 +14,7 @@ from typing import cast, List
 
 from API_models.filters import ProjectFiltersDict
 from API_models.prediction import PredictionReq, PredictionRsp
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from DB.User import UserIDT
 from FS.MachineLearningModels import SavedModels
 from FS.Vault import Vault
@@ -44,8 +44,10 @@ class PredictForProject(JobServiceBase):
         """
         Initial creation, do security and consistency checks, then create the job.
         """
-        _user, _project = RightsBO.user_wants(
-            self.session, current_user_id, Action.ANNOTATE, self.req.project_id
+        self.rw_acl.enforce(
+            Subject(current_user_id),
+            Action.ANNOTATE,
+            Resource.project(self.req.project_id),
         )
         # TODO: more checks, e.g. deep features models consistency
         # Security OK, create pending job

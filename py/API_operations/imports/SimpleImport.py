@@ -10,7 +10,7 @@ from API_models.imports import SimpleImportReq, SimpleImportRsp, SimpleImportFie
 from BO.Bundle import InBundle
 from BO.Mappings import ProjectMapping
 from BO.Project import ProjectBO
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from BO.helpers.ImportHelpers import ImportWhere, ImportHow
 from DB.Object import ObjectHeader, classif_qual_labels
 from DB.helpers.DBWriter import DBWriter
@@ -44,7 +44,9 @@ class SimpleImport(ImportServiceBase):
 
     def run(self, current_user_id: int) -> SimpleImportRsp:
         # Security check
-        RightsBO.user_wants(self.session, current_user_id, Action.ANNOTATE, self.prj_id)
+        self.rw_acl.enforce(
+            Subject(current_user_id), Action.ANNOTATE, Resource.project(self.prj_id)
+        )
         self._no_extraction_inside_throw(current_user_id)
         # Validate values in all cases, dry run or not.
         ret = self._validate()

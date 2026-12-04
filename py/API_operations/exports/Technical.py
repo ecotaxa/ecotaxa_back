@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from API_models.exports import ExportRsp
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from BO.technical.TechDump import TechnicalDump
 from DB.Project import ProjectIDT
 from helpers.DynamicLogs import get_logger, LogsSwitcher
@@ -35,8 +35,10 @@ class Technical(JobServiceBase):
         self.out_path: Path = Path("")
 
     def check_rights(self, current_user_id: int) -> None:
-        RightsBO.user_wants(
-            self.session, current_user_id, Action.ADMINISTRATE, self.project_id
+        self.rw_acl.enforce(
+            Subject(current_user_id),
+            Action.ADMINISTRATE,
+            Resource.project(self.project_id),
         )
 
     @staticmethod
