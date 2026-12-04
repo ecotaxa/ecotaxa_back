@@ -9,6 +9,7 @@ from typing import List, Dict, Optional
 from API_models.imports import SimpleImportReq, SimpleImportRsp, SimpleImportFields
 from BO.Bundle import InBundle
 from BO.Mappings import ProjectMapping
+from BO.Prediction import DeepFeatures, PredictionCause
 from BO.Project import ProjectBO
 from BO.Rights import RightsBO, Action
 from BO.helpers.ImportHelpers import ImportWhere, ImportHow
@@ -114,6 +115,12 @@ class SimpleImport(ImportServiceBase):
 
         # Recompute stats and so on
         ProjectBO.do_after_load(self.session, self.prj_id)
+        DeepFeatures.enqueue_prediction_to_generate(
+            self.session,
+            self.prj_id,
+            self._get_owner_id(),
+            cause=PredictionCause.OBJECTS_ADDED,
+        )
         self.session.commit()
         if len(errors) == 0:
             # delete if imported from myfiles

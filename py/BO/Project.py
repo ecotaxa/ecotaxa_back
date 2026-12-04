@@ -29,7 +29,7 @@ from BO.Mappings import (
     ProjectMapping,
     ProjectSetMapping,
 )
-from BO.Prediction import DeepFeatures
+from BO.Prediction import DeepFeatures, PredictionCause
 from BO.ProjectPrivilege import ProjectPrivilegeBO
 from BO.ProjectVars import ProjectVar
 from BO.SpaceTime import USED_FIELDS_FOR_SUNPOS, compute_sun_position
@@ -508,6 +508,7 @@ class ProjectBO(object):
         viewers: List[Any],
         access: Optional[str],
         formulae: Optional[str],
+        user_id: UserIDT,
         cnn_image_position: Optional[int] = None,
     ):
         assert contact is not None, "A valid Contact is needed."
@@ -521,11 +522,11 @@ class ProjectBO(object):
         ):
             self.validate_cnn_image_position(session, cnn_image_position)
         # Field reflexes
+        cnn_changed = False
         if cnn_network_id != self._project.cnn_network_id or (
             cnn_image_position or 1
         ) != (self._project.cnn_image_position or 1):
-            # Delete CNN features, which depend on the CNN network and image position
-            DeepFeatures.delete_all(session, proj_id)
+            cnn_changed = True
         # Fields update
         self._project.instrument_id = instrument
         self._project.title = title
@@ -574,6 +575,10 @@ class ProjectBO(object):
         assert (
             contact_used
         ), "Could not set Contact, the designated user is not in Managers list."
+        if cnn_changed:
+            DeepFeatures.enqueue_prediction_to_generate(
+                session, proj_id, user_id, cause=PredictionCause.CNN_SETUP_CHANGED
+            )
         session.commit()
 
     def patch(
@@ -581,12 +586,14 @@ class ProjectBO(object):
         session: Session,
         projectreq: "ProjectReq",
         modelfields: List[str],
+        user_id: UserIDT,
     ) -> None:
         """
         Apply a partial update: only `modelfields` (the fields the client actually
         sent) are read off `projectreq` and applied to the wrapped project.
         """
         projid = self._project.projid
+        cnn_changed = False
         for modelfield in modelfields:
             if modelfield == "instrument":
                 assert (
@@ -600,8 +607,7 @@ class ProjectBO(object):
                 self._project.title = projectreq.title.strip()
             elif modelfield == "cnn_network_id":
                 if projectreq.cnn_network_id != self._project.cnn_network_id:
-                    # Delete CNN features, which depend on the CNN network
-                    DeepFeatures.delete_all(session, projid)
+                    cnn_changed = True
                 self._project.cnn_network_id = projectreq.cnn_network_id
             elif modelfield == "cnn_image_position":
                 if (
@@ -615,8 +621,7 @@ class ProjectBO(object):
                 if (projectreq.cnn_image_position or 1) != (
                     self._project.cnn_image_position or 1
                 ):
-                    # Delete CNN features, which depend on the image position
-                    DeepFeatures.delete_all(session, projid)
+                    cnn_changed = True
                 self._project.cnn_image_position = projectreq.cnn_image_position
             elif modelfield == "access":
                 self._project.access = projectreq.access
@@ -670,6 +675,10 @@ class ProjectBO(object):
                                     "Contact is not a manager. Contact not updated."
                                 )
                         session.add(projectpriv)
+        if cnn_changed:
+            DeepFeatures.enqueue_prediction_to_generate(
+                session, projid, user_id, cause=PredictionCause.CNN_SETUP_CHANGED
+            )
         session.commit()
 
     def validate_cnn_image_position(

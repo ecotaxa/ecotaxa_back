@@ -5,14 +5,18 @@
 # Similarity Search on a project.
 #
 
+from typing import Optional
+
 from API_models.filters import ProjectFiltersDict
 from API_models.simsearch import SimilaritySearchRsp
 from BO.ObjectSet import DescribedObjectSet
-from BO.Prediction import DeepFeatures
+from BO.Prediction import DeepFeatures, PredictionCause
+from BO.ProjectPrivilege import ProjectPrivilegeBO
 from BO.Rights import RightsBO, Action
 from DB.CNNFeatureVector import ObjectCNNFeatureVector
 from DB.Object import ObjectIDT
 from DB.Project import ProjectIDT
+from DB.User import UserIDT
 from DB.helpers import SQL
 from DB.helpers.Direct import text
 from DB.helpers.SQL import OrderClause, SelectClause
@@ -38,13 +42,26 @@ class SimilaritySearchForProject(Service):
         self.filters = filters
         self.limit = size
 
-    def similarity_search(self, current_user) -> SimilaritySearchRsp:
+    def similarity_search(self, current_user: Optional[UserIDT]) -> SimilaritySearchRsp:
         """
         Similarity search on a project.
         """
-        _user, project = RightsBO.user_wants(
-            self.session, current_user, Action.ANNOTATE, self.project_id
-        )
+        if current_user is None:
+            project = RightsBO.anonymous_wants(
+                self.ro_session, Action.READ, self.project_id
+            )
+            # Anonymous can only see validated objects
+            self.filters["statusfilter"] = "V"
+            user_id: Optional[UserIDT] = -1
+            can_launch_prediction = False
+        else:
+            user, project = RightsBO.user_wants(
+                self.session, current_user, Action.READ, self.project_id
+            )
+            user_id = user.id
+            can_launch_prediction = RightsBO.highest_right_on(
+                user, self.project_id
+            ) in (ProjectPrivilegeBO.ANNOTATE, ProjectPrivilegeBO.MANAGE)
 
         # Check that deep features are present for given project.
         ids_and_images = DeepFeatures.find_missing(
@@ -55,17 +72,28 @@ class SimilaritySearchForProject(Service):
                 project.cnn_network_id is not None and project.cnn_network_id != ""
             )
             if feature_extractor_selected:
-                # Launch a feature extraction job
-                # TODO: Better do a transparent dependency management objects+extractor <-> features
-                # with FeatureExtractionForProject(self.req.project_id) as sce:
-                #     #                    sce.run(current_user)
-                #     sce.run_in_background()
+                if can_launch_prediction:
+                    assert current_user is not None
+                    # Launch a feature extraction job
+                    DeepFeatures.enqueue_prediction(
+                        self.session,
+                        self.project_id,
+                        current_user,
+                        cause=PredictionCause.MISSING_CNN,
+                    )
+                    self.session.commit()
 
-                rsp: SimilaritySearchRsp = SimilaritySearchRsp(
-                    neighbor_ids=[],
-                    sim_scores=[],
-                    message="Some or all features are missing. Predict to generate features.",
-                )
+                    rsp: SimilaritySearchRsp = SimilaritySearchRsp(
+                        neighbor_ids=[],
+                        sim_scores=[],
+                        message="Some or all features are missing. A Prediction was launched.",
+                    )
+                else:
+                    rsp = SimilaritySearchRsp(
+                        neighbor_ids=[],
+                        sim_scores=[],
+                        message="Some or all features are missing. Ask a project manager to launch a Prediction.",
+                    )
                 return rsp
 
             # No feature extractor selected, so we cannot extract features
@@ -79,7 +107,7 @@ class SimilaritySearchForProject(Service):
 
         # Prepare a where clause and parameters from filter
         object_set: DescribedObjectSet = DescribedObjectSet(
-            self.ro_session, project, current_user, self.filters
+            self.ro_session, project, user_id, self.filters
         )
         order_clause = OrderClause()
         order_clause.add_expression(None, "l2_dist")

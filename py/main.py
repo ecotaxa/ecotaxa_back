@@ -220,7 +220,7 @@ api_logger = get_api_logger()
 
 app = FastAPI(
     title="EcoTaxa",
-    version="0.0.59",
+    version="0.0.60",
     # openapi URL as seen from navigator, this is included when /docs is required
     # which serves swagger-ui JS app. Stay in /api sub-path.
     openapi_url="/api/openapi.json",
@@ -4108,6 +4108,33 @@ def list_jobs(
         with RightsThrower():
             ret: List[JobBO] = sce.list(current_user, for_admin, job_type, job_status)
         return [JobModel.model_validate(j) for j in ret]
+
+
+@app_router.get(
+    "/jobs/unfinished_predictions",
+    operation_id="count_unfinished_prediction_jobs",
+    tags=["jobs"],
+    response_model=int,
+)
+def count_unfinished_prediction_jobs(
+    project_id: int = Query(
+        ...,
+        title="Project Id",
+        description="Internal, numeric id of the project targeted by the jobs.",
+        examples=[1],
+    ),
+    current_user: int = Depends(get_current_user),
+) -> int:
+    """
+    **Return the number of unfinished Prediction jobs** targeting the given project.
+
+    A job is unfinished unless it is Finished or in Error.
+
+    Any authenticated user is allowed, regardless of their rights on the project.
+    """
+    with JobCRUDService() as sce:
+        with RightsThrower():
+            return sce.unfinished_predictions_count(current_user, project_id)
 
 
 @app_router.get(

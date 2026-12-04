@@ -143,3 +143,40 @@ def do_simple_import_images(fastapi, title):
     job = api_wait_for_stable_job(fastapi, job_id)
     check_job_ok(job)
     return prj_id
+
+
+def test_simple_import_cnn_enqueues_prediction(fastapi):
+    from tests.credentials import ADMIN_AUTH
+    from tests.jobs import clear_all_jobs, get_pending_prediction_jobs
+    from tests.test_patch_project import PATCH_URL
+
+    prj_id = create_project(ADMIN_USER_ID, "Simple Import CNN Enqueue")
+    try:
+        rsp = fastapi.patch(
+            PATCH_URL.format(project_id=prj_id),
+            headers=ADMIN_AUTH,
+            json={"cnn_network_id": "zooscan2026"},
+        )
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        assert get_pending_prediction_jobs(prj_id) == []
+
+        params = SimpleImportReq(task_id=0, source_path=str(PLAIN_DIR), values={})
+        with SimpleImport(prj_id, params, dry_run=False) as sce:
+            imp_rsp: SimpleImportRsp = sce.run(ADMIN_USER_ID)
+        assert imp_rsp.errors == []
+        job = api_wait_for_stable_job(fastapi, imp_rsp.job_id)
+        check_job_ok(job)
+
+        assert len(get_pending_prediction_jobs(prj_id)) == 1
+
+        # Adding more objects while a Prediction job already exists queues another job
+        params2 = SimpleImportReq(task_id=0, source_path=str(PLAIN_DIR), values={})
+        with SimpleImport(prj_id, params2, dry_run=False) as sce:
+            imp_rsp2: SimpleImportRsp = sce.run(ADMIN_USER_ID)
+        assert imp_rsp2.errors == []
+        job2 = api_wait_for_stable_job(fastapi, imp_rsp2.job_id)
+        check_job_ok(job2)
+
+        assert len(get_pending_prediction_jobs(prj_id)) == 2
+    finally:
+        clear_all_jobs()

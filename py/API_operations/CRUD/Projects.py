@@ -196,6 +196,7 @@ class ProjectsService(Service):
             viewers=project.viewers,
             access=project.access,
             formulae=project.formulae,
+            user_id=current_user_id,
         )
 
     def patch(
@@ -209,7 +210,10 @@ class ProjectsService(Service):
         # Only touch fields the client actually sent, per PATCH semantics.
         modelfields = list(projectreq.__fields_set__)
         present_project.patch(
-            session=self.session, projectreq=projectreq, modelfields=modelfields
+            session=self.session,
+            projectreq=projectreq,
+            modelfields=modelfields,
+            user_id=current_user_id,
         )
 
     def query(

@@ -50,3 +50,24 @@ def clear_all_jobs():
     with JobCRUDService() as sce:
         sce.session.execute(text("DELETE FROM job"))
         sce.session.commit()
+
+
+def get_pending_prediction_jobs(proj_id: int) -> List[int]:
+    from json import loads as json_loads
+    from DB.Job import Job
+
+    with JobCRUDService() as sce:
+        jobs = (
+            sce.ro_session.query(Job)
+            .filter(
+                Job.id > 0,
+                Job.type == "Prediction",
+                Job.state == DBJobStateEnum.Pending,
+            )
+            .all()
+        )
+        return [
+            j.id
+            for j in jobs
+            if j.params and json_loads(j.params).get("req", {}).get("project_id") == proj_id
+        ]

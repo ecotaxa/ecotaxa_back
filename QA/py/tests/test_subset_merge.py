@@ -1688,30 +1688,118 @@ def test_merge_cnn_features(fastapi, dest_patch, src_patch, expect_deleted):
         assert _count_features(obj_ids) == len(obj_ids)
         return prj_id, obj_ids
 
-    dest_prj_id, dest_obj_ids = _setup_prj("Merge Dest CNN", dest_patch)
-    src_prj_id, src_obj_ids = _setup_prj("Merge Src CNN", src_patch)
+    from tests.jobs import clear_all_jobs, get_pending_prediction_jobs
 
-    # Dry run must never delete features
-    url = PROJECT_MERGE_URL.format(
-        project_id=dest_prj_id, source_project_id=src_prj_id, dry_run=True
-    )
-    response = fastapi.post(url, headers=ADMIN_AUTH)
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json()["errors"] == []
-    assert _count_features(src_obj_ids) == len(src_obj_ids)
+    try:
+        dest_prj_id, dest_obj_ids = _setup_prj("Merge Dest CNN", dest_patch)
+        src_prj_id, src_obj_ids = _setup_prj("Merge Src CNN", src_patch)
+        # Patching cnn_network_id above enqueued Prediction jobs for both projects
+        assert len(get_pending_prediction_jobs(dest_prj_id)) == 1
+        assert len(get_pending_prediction_jobs(src_prj_id)) == 1
+        clear_all_jobs()
 
-    # Real merge
-    url = PROJECT_MERGE_URL.format(
-        project_id=dest_prj_id, source_project_id=src_prj_id, dry_run=False
-    )
-    response = fastapi.post(url, headers=ADMIN_AUTH)
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json()["errors"] == []
+        # Dry run must never delete features or enqueue jobs
+        url = PROJECT_MERGE_URL.format(
+            project_id=dest_prj_id, source_project_id=src_prj_id, dry_run=True
+        )
+        response = fastapi.post(url, headers=ADMIN_AUTH)
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["errors"] == []
+        assert _count_features(src_obj_ids) == len(src_obj_ids)
+        assert get_pending_prediction_jobs(dest_prj_id) == []
 
-    all_obj_ids = _prj_query(fastapi, ADMIN_AUTH, dest_prj_id)
-    assert len(all_obj_ids) == len(dest_obj_ids) + len(src_obj_ids)
-    assert set(dest_obj_ids).issubset(set(all_obj_ids))
-    merged_obj_ids = list(set(all_obj_ids) - set(dest_obj_ids))
-    assert _count_features(dest_obj_ids) == len(dest_obj_ids)
-    expected_merged_count = 0 if expect_deleted else len(src_obj_ids)
-    assert _count_features(merged_obj_ids) == expected_merged_count
+        # Real merge
+        url = PROJECT_MERGE_URL.format(
+            project_id=dest_prj_id, source_project_id=src_prj_id, dry_run=False
+        )
+        response = fastapi.post(url, headers=ADMIN_AUTH)
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["errors"] == []
+
+        all_obj_ids = _prj_query(fastapi, ADMIN_AUTH, dest_prj_id)
+        assert len(all_obj_ids) == len(dest_obj_ids) + len(src_obj_ids)
+        assert set(dest_obj_ids).issubset(set(all_obj_ids))
+        merged_obj_ids = list(set(all_obj_ids) - set(dest_obj_ids))
+        assert _count_features(dest_obj_ids) == len(dest_obj_ids)
+        expected_merged_count = 0 if expect_deleted else len(src_obj_ids)
+        assert _count_features(merged_obj_ids) == expected_merged_count
+        expected_jobs = 1 if expect_deleted else 0
+        assert len(get_pending_prediction_jobs(dest_prj_id)) == expected_jobs
+    finally:
+        clear_all_jobs()
+
+
+def test_subset_cnn_enqueues_prediction(fastapi):
+    from DB.CNNFeatureVector import N_DEEP_FEATURES, ObjectCNNFeatureVector
+    from tests.jobs import clear_all_jobs, get_pending_prediction_jobs
+    from tests.test_objectset_query import _prj_query
+    from tests.test_patch_project import PATCH_URL
+
+    try:
+        src_prj_id, _ = do_import_uvp6(fastapi, "Subset Src CNN")
+        rsp = fastapi.patch(
+            PATCH_URL.format(project_id=src_prj_id),
+            headers=ADMIN_AUTH,
+            json={"cnn_network_id": "zooscan2026"},
+        )
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+
+        rsp = fastapi.post(
+            PRJ_CREATE_URL,
+            headers=ADMIN_AUTH,
+            json={"clone_of_id": src_prj_id, "title": "Subset Dest CNN"},
+        )
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        dest_prj_id = rsp.json()
+        clear_all_jobs()
+
+        params = SubsetReq(
+            dest_prj_id=dest_prj_id,
+            filters={},
+            group_type="S",
+            limit_type="P",
+            limit_value=100.0,
+            do_images=True,
+        )
+        with SubsetServiceOnProject(prj_id=src_prj_id, req=params) as sce:
+            sub_rsp: SubsetRsp = sce.run(ADMIN_USER_ID)
+        job = api_wait_for_stable_job(fastapi, sub_rsp.job_id)
+        check_job_ok(job)
+
+        assert len(get_pending_prediction_jobs(dest_prj_id)) == 1
+        clear_all_jobs()
+
+        # When source project already has CNN features, subsetting clones them and enqueues nothing
+        src_obj_ids = _prj_query(fastapi, ADMIN_AUTH, src_prj_id)
+        with ProjectsService() as sce:
+            bulks = [
+                {"objcnnid": oid, "features": [0.1] * N_DEEP_FEATURES}
+                for oid in src_obj_ids
+            ]
+            sce.session.execute(ObjectCNNFeatureVector.__table__.insert(), bulks)
+            sce.session.commit()
+
+        rsp = fastapi.post(
+            PRJ_CREATE_URL,
+            headers=ADMIN_AUTH,
+            json={"clone_of_id": src_prj_id, "title": "Subset Dest CNN With Features"},
+        )
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        dest_prj_with_feat_id = rsp.json()
+
+        params2 = SubsetReq(
+            dest_prj_id=dest_prj_with_feat_id,
+            filters={},
+            group_type="S",
+            limit_type="P",
+            limit_value=100.0,
+            do_images=True,
+        )
+        with SubsetServiceOnProject(prj_id=src_prj_id, req=params2) as sce:
+            sub_rsp2: SubsetRsp = sce.run(ADMIN_USER_ID)
+        job2 = api_wait_for_stable_job(fastapi, sub_rsp2.job_id)
+        check_job_ok(job2)
+
+        assert get_pending_prediction_jobs(dest_prj_with_feat_id) == []
+    finally:
+        clear_all_jobs()

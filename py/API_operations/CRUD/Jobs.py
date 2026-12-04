@@ -15,6 +15,7 @@ from BO.Rights import RightsBO, NOT_FOUND, NOT_AUTHORIZED
 from DB.Job import JobIDT, DBJobStateEnum, Job
 from DB.User import Role, User, UserIDT
 from FS.TempDirForTasks import TempDirForTasks
+from ..Prediction import PredictForProject
 from ..helpers.JobService import JobServiceBase
 from ..helpers.Service import Service
 
@@ -51,6 +52,22 @@ class JobCRUDService(Service):
             qry = qry.filter(Job.state == job_status)
         ret = [JobBO(a_job) for a_job in qry]
         return ret
+
+    def unfinished_predictions_count(
+        self, current_user_id: UserIDT, project_id: int
+    ) -> int:
+        """
+        Return the number of unfinished Prediction jobs targeting the given project.
+        """
+        # Any authenticated user is allowed, no project-level rights are checked.
+        RightsBO.get_user_throw(self.ro_session, current_user_id)
+        return len(
+            JobBO.find_jobs(
+                self.ro_session,
+                job_type=PredictForProject.JOB_TYPE,
+                proj_id=project_id,
+            )
+        )
 
     def query(self, current_user_id: UserIDT, job_id: JobIDT) -> JobBO:
         """

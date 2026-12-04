@@ -199,3 +199,63 @@ def test_patch_project_invalid_title(fastapi):
         rsp = fastapi.patch(url, headers=ADMIN_AUTH, json={"title": bad_title})
         assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, rsp.text
         assert "Project title must not contain tabs or leading/trailing spaces." in rsp.text
+
+
+def test_patch_project_cnn_enqueues_prediction(fastapi):
+    from tests.api_wrappers import JOB_QUERY_URL
+    from tests.jobs import clear_all_jobs, get_pending_prediction_jobs
+
+    prj_id, _ = do_import_uvp6(fastapi, "Patch Test CNN Enqueue Prediction")
+    url = PATCH_URL.format(project_id=prj_id)
+
+    try:
+        # Setting cnn_network_id on a project with objects enqueues a Pending Prediction job
+        rsp = fastapi.patch(url, headers=ADMIN_AUTH, json={"cnn_network_id": "zooscan2026"})
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        job_ids = get_pending_prediction_jobs(prj_id)
+        assert len(job_ids) == 1
+
+        job_rsp = fastapi.get(JOB_QUERY_URL.format(job_id=job_ids[0]), headers=ADMIN_AUTH)
+        assert job_rsp.status_code == status.HTTP_200_OK
+        params = job_rsp.json()["params"]
+        assert params["req"]["project_id"] == prj_id
+        assert params["req"]["source_project_ids"] == [prj_id]
+        assert params["req"]["use_scn"] is True
+
+        # Changing cnn_image_position while a Pending Prediction job already exists kills it and enqueues a new one
+        rsp = fastapi.patch(url, headers=ADMIN_AUTH, json={"cnn_image_position": 2})
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        new_job_ids = get_pending_prediction_jobs(prj_id)
+        assert len(new_job_ids) == 1
+        assert new_job_ids[0] != job_ids[0]
+        old_job_rsp = fastapi.get(JOB_QUERY_URL.format(job_id=job_ids[0]), headers=ADMIN_AUTH)
+        assert old_job_rsp.status_code == status.HTTP_200_OK
+        assert old_job_rsp.json()["state"] == "E"
+        assert old_job_rsp.json()["progress_msg"] == "Killed"
+
+        # Clear jobs, then change cnn_image_position back -> new Prediction job enqueued
+        clear_all_jobs()
+        rsp = fastapi.patch(url, headers=ADMIN_AUTH, json={"cnn_image_position": 1})
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        running_job_ids = get_pending_prediction_jobs(prj_id)
+        assert len(running_job_ids) == 1
+
+        # Simulate the job being in Running state, then clear cnn_network_id:
+        # existing job must be killed and no new job enqueued
+        from DB.Job import Job, DBJobStateEnum
+
+        with SamplesService() as sce:
+            db_job = sce.session.get(Job, running_job_ids[0])
+            assert db_job is not None
+            db_job.state = DBJobStateEnum.Running
+            sce.session.commit()
+
+        rsp = fastapi.patch(url, headers=ADMIN_AUTH, json={"cnn_network_id": None})
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        assert get_pending_prediction_jobs(prj_id) == []
+        killed_rsp = fastapi.get(JOB_QUERY_URL.format(job_id=running_job_ids[0]), headers=ADMIN_AUTH)
+        assert killed_rsp.status_code == status.HTTP_200_OK
+        assert killed_rsp.json()["state"] == "E"
+        assert killed_rsp.json()["progress_msg"] == "Killed"
+    finally:
+        clear_all_jobs()
