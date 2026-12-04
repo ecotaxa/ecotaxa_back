@@ -7,7 +7,6 @@
 
 from API_models.filesystem import DirectoryModel
 from API_operations.UserFilesFolder import UserFilesFolderService
-from BO.Rights import RightsBO
 from DB.User import User, UserIDT
 from FS.CommonDir import CommonFolder
 from helpers.DynamicLogs import get_logger
@@ -28,8 +27,7 @@ class CommonFolderService(Service):
         """
         List the files in given subpath of the common folder.
         """
-        # current_user = self.ro_session.query(User).get(current_user_id)
-        _: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        self.active_user(current_user_id)
         # Leading / implies root of user directory
         sub_path = sub_path.lstrip("/")
         common_folder = self.config.common_folder()

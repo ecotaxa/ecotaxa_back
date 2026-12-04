@@ -10,7 +10,7 @@ from typing import Any, Final, List, Optional, Union, Dict, Type
 from sqlalchemy import select
 
 from BO.Classification import ClassifIDListT
-from BO.Rights import RightsBO
+from BO.AccessControl import AccessControl, Subject
 from BO.helpers.TSVHelpers import none_to_empty
 from DB import Session
 from DB.User import (
@@ -192,7 +192,7 @@ class UserBO(PersonBO):
         """
         Get a preference, for given project and user. Keys are not standardized (for now).
         """
-        RightsBO.get_user_throw(ro_session, user_id)
+        AccessControl(ro_session).require_user(Subject(user_id))
         qry = (
             select(UserPreferences)
             .where(UserPreferences.project_id.__eq__(project_id))
@@ -213,11 +213,8 @@ class UserBO(PersonBO):
         """
         Set preference for a key, for given project and user. The key disappears if set to empty string.
         """
-        # current_user = session.get(User,user_id)
-        # assert (
-        #    current_user is not None and current_user.status == UserStatus.active.value
-        # )
-        current_user: User = RightsBO.get_user_throw(session, user_id)
+        current_user = AccessControl(session).require_user(Subject(user_id)).user
+        assert current_user is not None  # for mypy
         qry = (
             select(UserPreferences)
             .where(UserPreferences.project_id.__eq__(project_id))

@@ -22,7 +22,7 @@ from BO.Classification import ClassifIDT, ClassifIDListT
 from BO.Collection import CollectionIDT
 from BO.Project import ProjectBO, ProjectBOSet
 from BO.ReClassifyLog import ReClassificationBO
-from BO.Rights import RightsBO, Action
+from BO.AccessControl import Action, Resource, Subject
 from BO.TaxoRecast import TaxoRecastBO
 from BO.Taxonomy import TaxonomyBO, TaxonBO, TaxonBOSet, WoRMSBO
 from BO.User import UserBO
@@ -254,7 +254,7 @@ class TaxonomyService(Service):
         Permission check is done once, in bulk, by ProjectBO.projects_for_user (single
         SQL query), instead of one permission check per project."""
         assert operation in RecastOperation.__members__, HTTP_422_UNPROCESSABLE_CONTENT
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         id_filter = (
             ",".join(str(prj_id) for prj_id in project_ids) if project_ids else ""
         )
@@ -289,7 +289,7 @@ class TaxonomyService(Service):
         self, current_user_id: UserIDT, taxon_ids: ClassifIDListT
     ) -> List[TaxonBO]:
         # Security barrier: any active user
-        RightsBO.get_user_throw(self.ro_session, current_user_id)
+        self.active_user(current_user_id)
         prev_choices = ReClassificationBO.previous_choices(self.ro_session, taxon_ids)
         ret_taxa = []
         for a_taxon_id in taxon_ids:
@@ -306,17 +306,14 @@ class TaxonomyService(Service):
     def reclassification_history(
         self, current_user_id: Optional[UserIDT], project_id: ProjectIDT
     ) -> List[Dict[str, Any]]:
-        # Security barrier
-        if current_user_id is None:
-            RightsBO.anonymous_wants(self.ro_session, Action.READ, project_id)
-        else:
-            RightsBO.user_wants(
-                self.ro_session,
-                current_user_id,
-                Action.READ,
-                project_id,
-                update_preference=False,
-            )
+        # Security barrier: READ, for anonymous and logged-in callers alike. Not an
+        # access to the project, which does not become a recent one.
+        self.acl.enforce(
+            Subject(current_user_id),
+            Action.READ,
+            Resource.project(project_id),
+            update_mru=False,
+        )
         history = ReClassificationBO.history_for_project(self.ro_session, project_id)
         return history
 
