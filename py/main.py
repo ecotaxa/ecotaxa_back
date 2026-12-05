@@ -1711,6 +1711,44 @@ def project_set_get_stats(
     """
     **Returns projects statistics**, i.e. used taxa and classification states.
     """
+    return _project_set_get_stats(current_user, ids, taxa_ids, None)
+
+
+@app_router.post(
+    "/project_set/taxo_stats",
+    operation_id="project_set_get_stats_post",
+    tags=["projects"],
+    response_model=List[ProjectTaxoStatsModel],
+    response_class=MyORJSONResponse,  # Force the ORJSON encoder
+)
+def project_set_get_stats_post(
+    ids: str = Query(
+        ...,
+        title="Ids",
+        description="String containing the list of one or more project id separated by non-num char. \n \n **If several ids are provided**, one stat record will be returned per project.",
+        examples=["1"],
+    ),
+    taxa_ids: str = Query(
+        title="Taxa Ids",
+        description="**If several taxa_ids are provided**, one stat record will be returned per requested taxa, if populated.\n \n **If taxa_ids is all**, all valued taxa in the project(s) are returned.",
+        default="",
+        examples=["all"],
+    ),
+    filters: ProjectFilters = Body(...),
+    current_user: Optional[int] = Depends(get_optional_current_user),
+) -> MyORJSONResponse:  # List[ProjectTaxoStats]
+    """
+    **Returns projects statistics**, i.e. used taxa and classification states, with filters in the JSON body.
+    """
+    return _project_set_get_stats(current_user, ids, taxa_ids, filters)
+
+
+def _project_set_get_stats(
+    current_user: Optional[int],
+    ids: str,
+    taxa_ids: str,
+    filters: Optional[ProjectFilters],
+) -> MyORJSONResponse:
     with ProjectsService() as sce:
         num_prj_ids = _split_num_list(ids)
         taxa_ids_call: Union[str, List[int]]
@@ -1719,7 +1757,12 @@ def project_set_get_stats(
         else:
             taxa_ids_call = _split_num_list(taxa_ids)
         with RightsThrower():
-            ret = sce.read_stats(current_user, num_prj_ids, taxa_ids_call)
+            ret = sce.read_stats(
+                current_user,
+                num_prj_ids,
+                taxa_ids_call,
+                filters.base() if filters is not None else None,
+            )
     return MyORJSONResponse(ret)
 
 

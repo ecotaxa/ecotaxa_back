@@ -8,6 +8,7 @@ from typing import List, Union, Tuple, Optional
 from fastapi import HTTPException
 
 from API_models.crud import CreateProjectReq, ProjectReq, ProjectModel
+from API_models.filters import ProjectFiltersDict
 from BO.Classification import ClassifIDListT, ClassifIDT
 from BO.Collection import MinimalCollectionBO
 from BO.ObjectSet import EnumeratedObjectSet
@@ -318,6 +319,7 @@ class ProjectsService(Service):
         current_user_id: Optional[UserIDT],
         prj_ids: ProjectIDListT,
         taxa_ids: Union[str, ClassifIDListT],
+        filters: Optional[ProjectFiltersDict] = None,
     ) -> List[ProjectTaxoStats]:
         """
         Read classification statistics for these projects.
@@ -334,7 +336,9 @@ class ProjectsService(Service):
                     prj_id,
                     update_preference=False,
                 )
-        return ProjectBO.read_taxo_stats(self.session, prj_ids, taxa_ids)
+        return ProjectBO.read_taxo_stats(
+            self.session, prj_ids, taxa_ids, filters, current_user_id
+        )
 
     def read_user_stats(
         self, current_user_id: int, prj_ids: ProjectIDListT

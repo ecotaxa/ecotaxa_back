@@ -20,6 +20,7 @@ from typing import (
     TYPE_CHECKING,
 )
 
+from API_models.filters import ProjectFiltersDict
 from BO.Classification import ClassifIDListT
 from BO.Collection import MinimalCollectionBO
 from BO.DataLicense import AccessLevelEnum
@@ -29,6 +30,7 @@ from BO.Mappings import (
     ProjectMapping,
     ProjectSetMapping,
 )
+from BO.ObjectSet import DescribedObjectBOSet
 from BO.Prediction import DeepFeatures, PredictionCause
 from BO.ProjectPrivilege import ProjectPrivilegeBO
 from BO.ProjectVars import ProjectVar
@@ -85,6 +87,7 @@ from DB.helpers.ORM import (
     Integer,
     values,
 )
+from DB.helpers.SQL import SelectClause
 from helpers.DynamicLogs import get_logger
 from helpers.FieldListType import FieldListType
 from helpers.Timer import CodeTimer
@@ -788,25 +791,75 @@ class ProjectBO(object):
 
     @staticmethod
     def read_taxo_stats(
-        session: Session, prj_ids: ProjectIDListT, taxa_ids: Union[str, ClassifIDListT]
+        session: Session,
+        prj_ids: ProjectIDListT,
+        taxa_ids: Union[str, ClassifIDListT],
+        filters: Optional[ProjectFiltersDict] = None,
+        current_user_id: Optional[UserIDT] = None,
     ) -> List[ProjectTaxoStats]:
-        sql = """
-        SELECT pts.projid, ARRAY_AGG(pts.id) as used_taxa,
-               SUM(CASE WHEN pts.id = -1 THEN pts.nbr ELSE 0 END) as nb_unclassified,
-               SUM(pts.nbr_v) as nb_validated, SUM(pts.nbr_d) as nb_dubious, SUM(pts.nbr_p) as nb_predicted
-          FROM projects_taxo_stat pts
-         WHERE pts.projid = ANY(:ids)"""
-        params: Dict[str, Any] = {"ids": prj_ids}
-        if len(taxa_ids) > 0:
-            if taxa_ids == "all":
-                pass
-            else:
-                sql += " AND pts.id = ANY(:tids)"
-                params["tids"] = taxa_ids
-        sql += """
-        GROUP BY pts.projid"""
-        if len(taxa_ids) > 0:
-            sql += ", pts.id"
+        if len(prj_ids) == 0:
+            return []
+        has_filters = filters is not None and any(filters.values())
+        if not has_filters:
+            sql = """
+            SELECT pts.projid, ARRAY_AGG(pts.id) as used_taxa,
+                   SUM(CASE WHEN pts.id = -1 THEN pts.nbr ELSE 0 END) as nb_unclassified,
+                   SUM(pts.nbr_v) as nb_validated, SUM(pts.nbr_d) as nb_dubious, SUM(pts.nbr_p) as nb_predicted
+              FROM projects_taxo_stat pts
+             WHERE pts.projid = ANY(:ids)"""
+            params: Dict[str, Any] = {"ids": prj_ids}
+            if len(taxa_ids) > 0:
+                if taxa_ids == "all":
+                    pass
+                else:
+                    sql += " AND pts.id = ANY(:tids)"
+                    params["tids"] = taxa_ids
+            sql += """
+            GROUP BY pts.projid"""
+            if len(taxa_ids) > 0:
+                sql += ", pts.id"
+        else:
+            assert filters is not None
+            object_set = DescribedObjectBOSet(
+                session, prj_ids, current_user_id, filters
+            )
+            select_clause = SelectClause()
+            select_clause.add_expr("sam.projid", "projid")
+            select_clause.add_expr(
+                "ARRAY_AGG(DISTINCT COALESCE(obh.classif_id, -1))", "used_taxa"
+            )
+            select_clause.add_expr(
+                "COUNT(*) FILTER (WHERE COALESCE(obh.classif_id, -1) = -1)",
+                "nb_unclassified",
+            )
+            select_clause.add_expr(
+                f"COUNT(*) FILTER (WHERE obh.classif_qual = '{VALIDATED_CLASSIF_QUAL}')",
+                "nb_validated",
+            )
+            select_clause.add_expr(
+                f"COUNT(*) FILTER (WHERE obh.classif_qual = '{DUBIOUS_CLASSIF_QUAL}')",
+                "nb_dubious",
+            )
+            select_clause.add_expr(
+                f"COUNT(*) FILTER (WHERE obh.classif_qual = '{PREDICTED_CLASSIF_QUAL}')",
+                "nb_predicted",
+            )
+            from_, where, sql_params = object_set.get_sql(select_clause)
+            params = dict(sql_params)
+            if len(taxa_ids) > 0 and taxa_ids != "all":
+                where.chain("COALESCE(obh.classif_id, -1) = ANY(:tids)").add_param(
+                    "tids", taxa_ids
+                )
+                params.update(where.params)
+            sql = (
+                select_clause.get_sql()
+                + " FROM "
+                + from_.get_sql()
+                + where.get_sql()
+                + " GROUP BY sam.projid"
+            )
+            if len(taxa_ids) > 0:
+                sql += ", COALESCE(obh.classif_id, -1)"
         res: Result = session.execute(text(sql), params)
         with CodeTimer("stats for %d projects:" % len(prj_ids), logger):
             ret = [ProjectTaxoStats(**rec) for rec in res.mappings()]

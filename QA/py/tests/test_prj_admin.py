@@ -75,6 +75,85 @@ def test_project_stats(fastapi):
     assert len(list(Model.registry.mappers)) == mappers_before
 
 
+def test_project_stats_with_filters(fastapi):
+    prj_id = do_test_import(fastapi, "Stats filter test project")
+    do_import_a_bit_more_skipping(fastapi, "Stats filter test project")
+
+    # Without filters via GET, all 11 objects are predicted
+    url = "/project_set/taxo_stats"
+    rsp = fastapi.get(url, headers=ADMIN_AUTH, params={"ids": str(prj_id)})
+    assert rsp.status_code == 200
+    expected_all = [
+        {
+            "nb_dubious": 0,
+            "nb_predicted": 11,
+            "nb_unclassified": 0,
+            "nb_validated": 0,
+            "projid": prj_id,
+            "used_taxa": [45072, 78418, 84963, 85011, 85012, 85078, 92731],
+        }
+    ]
+    assert rsp.json() == expected_all
+
+    # Without filters via POST with empty body
+    rsp = fastapi.post(url, headers=ADMIN_AUTH, params={"ids": str(prj_id)}, json={})
+    assert rsp.status_code == 200
+    assert rsp.json() == expected_all
+
+    # Filter by statusfilter=V -> no validated objects yet, returns empty list
+    rsp = fastapi.post(
+        url, headers=ADMIN_AUTH, params={"ids": str(prj_id)}, json={"statusfilter": "V"}
+    )
+    assert rsp.status_code == 200
+    assert rsp.json() == []
+
+    # Filter by statusfilter=P -> same 11 predicted objects
+    rsp = fastapi.post(
+        url, headers=ADMIN_AUTH, params={"ids": str(prj_id)}, json={"statusfilter": "P"}
+    )
+    assert rsp.status_code == 200
+    assert rsp.json() == expected_all
+
+    # Filter by taxo and taxa_ids="all" -> grouped per taxon
+    rsp = fastapi.post(
+        url,
+        headers=ADMIN_AUTH,
+        params={"ids": str(prj_id), "taxa_ids": "all"},
+        json={"taxo": "45072,84963"},
+    )
+    assert rsp.status_code == 200
+    data = sorted(rsp.json(), key=lambda r: r["used_taxa"][0])
+    assert len(data) == 2
+    assert [r["used_taxa"] for r in data] == [[45072], [84963]]
+    assert sum(r["nb_predicted"] for r in data) > 0
+
+    # Filter by taxo with specific taxa_ids subset
+    rsp = fastapi.post(
+        url,
+        headers=ADMIN_AUTH,
+        params={"ids": str(prj_id), "taxa_ids": "84963"},
+        json={"taxo": "45072,84963"},
+    )
+    assert rsp.status_code == 200
+    assert len(rsp.json()) == 1
+    assert rsp.json()[0]["used_taxa"] == [84963]
+
+    # Filter using object free column (n04 = area)
+    rsp = fastapi.post(
+        url,
+        headers=ADMIN_AUTH,
+        params={"ids": str(prj_id)},
+        json={
+            "freenum": "n04",
+            "freenumst": "1000",
+            "freenumend": "2000",
+        },
+    )
+    assert rsp.status_code == 200
+    assert len(rsp.json()) == 1
+    assert 0 < rsp.json()[0]["nb_predicted"] < 11
+
+
 def test_project_redo_sunpos(fastapi):
 
     # Admin imports the project

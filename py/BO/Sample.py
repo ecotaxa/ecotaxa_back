@@ -239,24 +239,18 @@ class EnumeratedSampleSet(MappedTable):
 
     def read_taxo_stats(self) -> List[SampleTaxoStats]:
         sql = text(
-            """
+            f"""
         SELECT sam.sampleid as sample_id,
                ARRAY_AGG(DISTINCT COALESCE(obh.classif_id, -1)) as used_taxa,
-               SUM(CASE WHEN obh.classif_id <> -1 THEN 0 ELSE 1 END) as nb_unclassified,
-               COUNT(CASE WHEN obh.classif_qual = '"""
-            + VALIDATED_CLASSIF_QUAL
-            + """' THEN 1 END) nb_validated,
-               COUNT(CASE WHEN obh.classif_qual = '"""
-            + DUBIOUS_CLASSIF_QUAL
-            + """' THEN 1 END) nb_dubious, 
-               COUNT(CASE WHEN obh.classif_qual = '"""
-            + PREDICTED_CLASSIF_QUAL
-            + """' THEN 1 END) nb_predicted
-          FROM %s obh
+               COUNT(*) FILTER (WHERE COALESCE(obh.classif_id, -1) = -1) as nb_unclassified,
+               COUNT(*) FILTER (WHERE obh.classif_qual = '{VALIDATED_CLASSIF_QUAL}') as nb_validated,
+               COUNT(*) FILTER (WHERE obh.classif_qual = '{DUBIOUS_CLASSIF_QUAL}') as nb_dubious,
+               COUNT(*) FILTER (WHERE obh.classif_qual = '{PREDICTED_CLASSIF_QUAL}') as nb_predicted
+          FROM {ObjectHeader.__tablename__} obh
           JOIN acquisitions acq ON acq.acquisid = obh.acquisid 
           JOIN samples sam ON sam.sampleid = acq.acq_sample_id
          WHERE sam.sampleid = ANY(:ids)
-         GROUP BY sam.sampleid;""" % ObjectHeader.__tablename__
+         GROUP BY sam.sampleid;"""
         )
         with CodeTimer("Stats for %d samples: " % len(self.ids), logger):
             res: Result = self.session.execute(sql, {"ids": self.ids})
