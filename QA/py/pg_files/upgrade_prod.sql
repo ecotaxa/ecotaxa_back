@@ -4092,6 +4092,44 @@ UPDATE alembic_version SET version_num='6931948c8071' WHERE alembic_version.vers
 
 COMMIT;
 
+BEGIN;
+
+-- Running upgrade 6931948c8071 -> 3b876b1e9eea
+
+DELETE FROM obj_cnn_features_vector ocv
+USING projects p
+JOIN samples s ON s.projid = p.projid
+JOIN acquisitions a ON a.acq_sample_id = s.sampleid
+JOIN obj_head o ON o.acquisid = a.acquisid
+WHERE p.cnn_network_id IN (
+    'zoocam',
+    'uvp5ccelter_group2',
+    'uvp5ccelter_group1',
+    'flowcam_macro_2024-04_beta',
+    'SCN_flowcam_group1'
+)
+  AND ocv.objcnnid = o.objid;
+
+UPDATE projects
+SET cnn_network_id = CASE cnn_network_id
+    WHEN 'zoocam' THEN 'io_zoocam_2022-04-06'
+    WHEN 'uvp5ccelter_group2' THEN 'io_UVP5SD-2024-01'
+    WHEN 'uvp5ccelter_group1' THEN 'io_UVP5SD-2024-01'
+    WHEN 'flowcam_macro_2024-04_beta' THEN 'io_flowcam_macro_2024-04'
+    WHEN 'SCN_flowcam_group1' THEN 'io_flowcam'
+END
+WHERE cnn_network_id IN (
+    'zoocam',
+    'uvp5ccelter_group2',
+    'uvp5ccelter_group1',
+    'flowcam_macro_2024-04_beta',
+    'SCN_flowcam_group1'
+);
+
+UPDATE alembic_version SET version_num='3b876b1e9eea' WHERE alembic_version.version_num = '6931948c8071';
+
+COMMIT;
+
 ------- Leave on tail
 
 ALTER TABLE alembic_version REPLICA IDENTITY FULL;
