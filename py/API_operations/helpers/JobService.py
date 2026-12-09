@@ -122,7 +122,7 @@ class JobServiceBase(Service, LogEmitter, ABC):
 
     def create_job(self, job_type: str, user_id: UserIDT):
         args = self.init_args({})
-        # Add a pending job, to pick by runner thread, @see JobScheduler.py
+        # Add a pending job, to pick by runner thread, @see JobsManager.py
         new_job = JobBO.create_job(user_id, job_type, args)
         self.session.add(new_job)
         # self.session.commit() # Uncomment to see the race condition in def test_log_file_exists_if_job_exists
@@ -161,7 +161,9 @@ class JobServiceBase(Service, LogEmitter, ABC):
             20 + 80 * current / total, "Processing files %d/%d" % (current, total)
         )
 
-    def set_job_result(self, errors: List[str], infos: Dict[str, Any]):
+    def set_job_result(
+        self, errors: List[str], infos: Dict[str, Any], done_msg: Optional[str] = None
+    ) -> None:
         """
         Set job detailed result and final status, then does a DB commit on session.
         """
@@ -175,7 +177,7 @@ class JobServiceBase(Service, LogEmitter, ABC):
             else:
                 job_bo.state = DBJobStateEnum.Finished
                 job_bo.progress_pct = 100
-                job_bo.progress_msg = "Done"
+                job_bo.progress_msg = f"Done{done_msg}" if done_msg else "Done"
 
     def get_job_result(self) -> Any:
         """

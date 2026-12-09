@@ -1,8 +1,8 @@
 from API_operations.Consistency import ProjectConsistencyChecker
 from API_operations.admin.NightlyJob import NightlyJobService, logger
 
-from tests.credentials import ADMIN_USER_ID
-from tests.tstlogs_fixture import pushd
+from credentials import ADMIN_USER_ID
+from tstlogs_fixture import pushd
 
 
 def check_project(tstlogs, prj_id: int):
@@ -18,5 +18,7 @@ def sce_check_consistency(from_):
     with sce:
         old_logger = logger.info
         logger.info = lambda *args: print(from_, args[0] % args[1:])
-        assert sce.check_consistency(0, 0, True)
-        logger.info = old_logger
+        try:
+            assert sce.check_consistency(0, 0, True)
+        finally:
+            logger.info = old_logger

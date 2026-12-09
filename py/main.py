@@ -4,19 +4,18 @@
 #
 # Based on https://fastapi.tiangolo.com/
 #
+import asyncio
 import os
 import re
-import sys
 import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from logging import INFO
+from logging import ERROR
 from typing import Union, Tuple, List, Dict, Any, cast
 
 from fastapi import (
     FastAPI,
     Request,
-    Header,
     Response,
     status,
     Depends,
@@ -27,12 +26,15 @@ from fastapi import (
     Form,
     Body,
     Path,
+    APIRouter,
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.logger import logger as fastapi_logger
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import FileResponse
+from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import JSONResponse
 
@@ -45,11 +47,15 @@ from API_models.crud import (
     MinUserModel,
     GuestModel,
     OrganizationModel,
+    EDMOOrganizationModel,
     CollectionModel,
     CollectionAggregatedRsp,
     CreateCollectionReq,
     CollectionReq,
+    SampleMapPointModel,
+    SampleMapPointsReq,
     SampleModel,
+    SamplesSearchReq,
     JobModel,
     BulkUpdateReq,
     CreateProjectReq,
@@ -57,7 +63,6 @@ from API_models.crud import (
     ProjectTaxoStatsModel,
     ProjectUserStatsModel,
     ProjectSetColumnStatsModel,
-    ProjectColumnsModel,
     SampleTaxoStatsModel,
     ResetPasswordReq,
     UserActivateReq,
@@ -70,11 +75,15 @@ from API_models.exports import (
     SummaryExportReq,
     BackupExportReq,
 )
-from API_models.filesystem import DirectoryModel
-from API_models.filters import Optional, ProjectFilters, ProjectFiltersDict
+from API_models.filesystem import DirectoryModel, UnpackStatusModel
+from API_models.filters import (
+    Optional,
+    ProjectFilters,
+    ProjectFiltersDict,
+)
 from API_models.helpers.Introspect import plain_columns
 from API_models.imports import ImportReq, SimpleImportRsp, SimpleImportReq, ImportRsp
-from API_models.login import LoginReq
+from API_models.login import LoginReq, TokenRsp, RefreshReq
 from API_models.merge import MergeRsp
 from API_models.misc import MigratedIDsRsp
 from API_models.objects import (
@@ -110,7 +119,7 @@ from API_models.taxonomy import (
     TaxoRecastSearchRsp,
     TaxonomyRecastReq,
 )
-from API_operations.BigFiles import create_big_files_router
+from API_operations.BigFiles import create_big_files_router, TUS_PREFIX
 from API_operations.CRUD.Collections import CollectionsService
 from API_operations.CRUD.Constants import ConstantsService
 from API_operations.CRUD.Guests import GuestService
@@ -141,10 +150,13 @@ from API_operations.Status import StatusService
 from API_operations.Subset import SubsetServiceOnProject
 from API_operations.TaxoManager import CentralTaxonomyService
 from API_operations.TaxonomyService import TaxonomyService
+from API_operations.Tokens import RefreshTokenService
 from API_operations.UserFilesFolder import UserFilesFolderService
 from API_operations.admin.Database import DatabaseService
+from API_operations.admin.FilesCleanup import FilesCleanupService
 from API_operations.admin.ImageManager import ImageManagerService
 from API_operations.admin.NightlyJob import NightlyJobService
+from API_operations.admin.TechnicalImport import TechnicalImportService
 from API_operations.exports.DarwinCore import DarwinCoreExport
 from API_operations.exports.ForProject import (
     ProjectExport,
@@ -152,9 +164,12 @@ from API_operations.exports.ForProject import (
     SummaryProjectExport,
     BackupProjectExport,
 )
+from API_operations.exports.Technical import Technical
+from API_operations.helpers.Service import Service
 from API_operations.imports.Import import FileImport
 from API_operations.imports.SimpleImport import SimpleImport
-from BG_operations.JobScheduler import JobScheduler
+from BG_operations.BackgroundWorker import BackgroundWorker
+from BG_operations.ResourceCleaner import ResourceCleaner
 from BO.Classification import HistoricalClassification, ClassifIDT
 from BO.Collection import (
     CollectionBO,
@@ -162,8 +177,7 @@ from BO.Collection import (
 )
 from BO.ColumnUpdate import ColUpdateList
 from BO.Job import JobBO
-from BO.Object import ObjectBO
-from BO.Project import ProjectBO, ProjectUserStats, ProjectColumns
+from BO.Project import ProjectBO, ProjectUserStats
 from BO.ProjectSet import ProjectSetColumnStats
 from BO.Sample import SampleTaxoStats
 from BO.Taxonomy import TaxonBO
@@ -175,7 +189,11 @@ from DB.ProjectPrivilege import ProjectPrivilege
 from DB.Sample import Sample
 from DB.TaxoRecast import RecastOperation
 from DB.User import GuestIDT, OrganizationIDT, User, UserIDT
+from FS.Unpack import UnpackStatus
+from FS.UserFilesDir import sweep_stale_unpacks
 from helpers.AppConfig import Config
+from helpers.CustomException import ServiceUnavailableException
+from helpers.DevMode import is_dev_mode
 from helpers.DynamicLogs import get_logger, get_api_logger, MONITOR_LOG_PATH
 from helpers.fastApiUtils import (
     internal_server_error_handler,
@@ -185,9 +203,8 @@ from helpers.fastApiUtils import (
     get_optional_current_user,
     MyORJSONResponse,
     ValidityThrower,
-    adjust_if_ranged,
-    regular_mem_cleanup,
 )
+from helpers.httpexception import DETAIL_UNKNOWN_ERROR
 from helpers.login import LoginService
 from helpers.pydantic import sort_and_prune
 
@@ -196,14 +213,14 @@ from helpers.pydantic import sort_and_prune
 logger = get_logger(__name__)
 # TODO: A nicer API doc, see https://github.com/tiangolo/fastapi/issues/1140
 
-fastapi_logger.setLevel(INFO)
+fastapi_logger.setLevel(ERROR)
 
 api_logger = get_api_logger()
 
 
 app = FastAPI(
     title="EcoTaxa",
-    version="0.0.50",
+    version="0.0.60",
     # openapi URL as seen from navigator, this is included when /docs is required
     # which serves swagger-ui JS app. Stay in /api sub-path.
     openapi_url="/api/openapi.json",
@@ -212,19 +229,24 @@ app = FastAPI(
         {"url": "/", "description": "Local access"},
     ],
     default_response_class=MyORJSONResponse,
-    # For later: Root path is in fact _removed_ from incoming requests, so not relevant here
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
 )
 
 init_openid()
 
 app.include_router(openid_router)
+app.include_router(openid_router, prefix="/api", include_in_schema=False)
 
 app.add_middleware(
     SessionMiddleware,
     session_cookie="oid_session",
     secret_key=Config().secret_key(),
     same_site="lax",
-    https_only=False,
+    # The cookie only carries transient OIDC state (state/nonce), the browser
+    # talks to the front over HTTPS when that URL is HTTPS.
+    https_only=Config().get_account_validation_url().startswith("https://"),
+    max_age=3600,
 )
 
 # 'Client disconnect kills running job' problem workaround. _Must_ be the _last_ added middleware in chain.
@@ -242,15 +264,40 @@ class FixLocationMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
         location = response.headers.get("location")
-        if location:
-            match = re.match(r"^http://[^/]+(/.*|$)", location)
-            if match:
-                path = match.group(1) or "/"
+        if location and (match := re.match(r"^(https?)://[^/]+(/.*|$)", location)):
+            scheme, path = match.group(1), match.group(2) or "/"
+            if TUS_PREFIX in path:
+                response.headers["location"] = path
+            elif scheme == "http":
                 response.headers["location"] = f"{self.FRONT_URL}{path[1:]}"
         return response
 
 
 app.add_middleware(FixLocationMiddleware)
+
+# Third-party browser apps (EcoTaxoGuide, PlanktoScope...) calling the API from their own origin, see ecotaxa/ecotaxa#29.
+# Allowed origins are listed in config, or '*' for any.
+# Added last, so outermost: it answers preflights itself and its headers cover error responses and rewritten redirects.
+# No credentials: the 'session' cookie is a valid auth (BearerOrCookieAuth), so these apps must use a Bearer token.
+cors_origins = Config().get_cors_allowed_origins()
+cors_origin_regex = Config().get_cors_allowed_origin_regex()
+if cors_origins or cors_origin_regex:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_origin_regex=cors_origin_regex,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=[
+            "Location",
+            "Content-Disposition",
+            "Tus-Resumable",
+            "Upload-Offset",
+            "Upload-Length",
+        ],
+        max_age=3600,
+    )
 
 # HTML stuff
 # app.mount("/styles", StaticFiles(directory="pages/styles"), name="styles")
@@ -262,15 +309,15 @@ CRSF_header = {
     f"blob: data: {CDNs};frame-ancestors 'self';form-action 'self';"
 }
 
-# Establish second routes via /api to same app
-app.mount("/api", app)
+app_router = APIRouter()
 
 
 # noinspection PyUnusedLocal
-@app.post(
+@app_router.post(
     "/login",
     operation_id="login",
     tags=["authentification"],
+    deprecated=True,
     responses={
         200: {
             "content": {
@@ -288,6 +335,8 @@ def login(params: LoginReq = Body(...)) -> str:
 
     If successful, the login will return a **JWT** which will have to be used
     in bearer authentication scheme for subsequent calls.
+
+    *Deprecated*, use **/token** which returns a short-lived access token and a refresh token.
     """
     with LoginService() as sce:
         with RightsThrower():
@@ -295,7 +344,63 @@ def login(params: LoginReq = Body(...)) -> str:
     return str(ret)
 
 
-@app.get(
+@app_router.post(
+    "/token",
+    operation_id="token",
+    tags=["authentification"],
+    response_model=TokenRsp,
+)
+def token(request: Request, form: OAuth2PasswordRequestForm = Depends()) -> TokenRsp:
+    """
+    **Login barrier, OAuth2 password flow.**
+
+    Returns a short-lived **access_token**, to use in bearer authentication scheme,
+    and a **refresh_token** to obtain a new pair from **/token/refresh** when it expires.
+
+    Scripts should call this once, then **store the refresh_token and reuse it** with
+    /token/refresh on later runs, instead of logging in on every run.
+    Only the most recent logins of a user stay valid, older sessions are revoked.
+    """
+    with LoginService() as sce:
+        with RightsThrower():
+            user = sce.authenticate(form.username, form.password)
+    with RefreshTokenService() as rts:
+        return rts.issue(user.id, request.headers.get("user-agent"))
+
+
+@app_router.post(
+    "/token/refresh",
+    operation_id="refresh_token",
+    tags=["authentification"],
+    response_model=TokenRsp,
+)
+def refresh_token(request: Request, params: RefreshReq = Body(...)) -> TokenRsp:
+    """
+    **Exchange a refresh token for a new access + refresh pair.**
+
+    The presented refresh token becomes invalid. Presenting it again revokes the whole session.
+    So **persist the new refresh_token each time**, replacing the previous one.
+    """
+    with RefreshTokenService() as rts:
+        return rts.rotate(params.refresh_token, request.headers.get("user-agent"))
+
+
+@app_router.post(
+    "/token/revoke",
+    operation_id="revoke_token",
+    tags=["authentification"],
+)
+def revoke_token(params: RefreshReq = Body(...)) -> None:
+    """
+    **Logout: revoke a refresh token and all its predecessors/successors.**
+
+    Always succeeds, whatever the token.
+    """
+    with RefreshTokenService() as rts:
+        rts.revoke(params.refresh_token)
+
+
+@app_router.get(
     "/users",
     operation_id="get_users",
     tags=["users"],
@@ -328,7 +433,7 @@ def get_users(
         return sce.list(current_user, usr_ids, fields=fields)
 
 
-@app.get(
+@app_router.get(
     "/users/me",
     operation_id="show_current_user",
     tags=["users"],
@@ -344,7 +449,7 @@ def show_current_user(
         return sce.get_full_by_id(current_user, current_user)
 
 
-@app.put(
+@app_router.put(
     "/users/{user_id}",
     operation_id="update_user",
     tags=["users"],
@@ -373,7 +478,7 @@ def update_user(
         ssce.wait()
 
 
-@app.post(
+@app_router.post(
     "/users/create",
     operation_id="create_user",
     tags=["users"],
@@ -412,7 +517,7 @@ def create_user(
         ssce.wait()
 
 
-@app.get(
+@app_router.get(
     "/users/my_preferences/{project_id}",
     operation_id="get_current_user_prefs",
     tags=["users"],
@@ -449,7 +554,7 @@ def get_current_user_prefs(
             return sce.get_preferences_per_project(current_user, project_id, key)
 
 
-@app.put(
+@app_router.put(
     "/users/my_preferences/{project_id}",
     operation_id="set_current_user_prefs",
     tags=["users"],
@@ -488,7 +593,7 @@ def set_current_user_prefs(
         return sce.set_preferences_per_project(current_user, project_id, key, value)
 
 
-@app.get(
+@app_router.get(
     "/users/search",
     operation_id="search_user",
     tags=["users"],
@@ -511,7 +616,7 @@ def search_user(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/users/admins",
     operation_id="get_users_admins",
     tags=["users"],
@@ -527,7 +632,7 @@ def get_users_admins() -> List[User]:
     return ret
 
 
-@app.get(
+@app_router.get(
     "/users/user_admins",
     operation_id="get_admin_users",
     tags=["users"],
@@ -543,7 +648,7 @@ def get_admin_users(current_user: int = Depends(get_current_user)) -> List[User]
     return ret
 
 
-@app.get(
+@app_router.get(
     "/users/{user_id}",
     operation_id="get_user",
     tags=["users"],
@@ -566,7 +671,7 @@ def get_user(
 
 
 #  activate a new user if external validation is on
-@app.post(
+@app_router.post(
     "/users/activate/{user_id}/{status}",
     operation_id="activate_user",
     tags=["users"],
@@ -613,7 +718,7 @@ def activate_user(
 
 
 # forgotten password - send a reset request mail
-@app.post(
+@app_router.post(
     "/users/reset_user_password",
     operation_id="reset_user_password",
     tags=["users"],
@@ -654,7 +759,7 @@ def reset_user_password(
 # ######################## END OF USER
 
 
-@app.get(
+@app_router.get(
     "/organizations/search",
     operation_id="search_organizations",
     tags=["organizations"],
@@ -689,7 +794,40 @@ def search_organizations(
     return org_names
 
 
-@app.get(
+@app_router.get(
+    "/organizations/edmo_search",
+    operation_id="search_edmo_organizations",
+    tags=["organizations"],
+    response_model=List[EDMOOrganizationModel],
+)
+def search_edmo_organizations(
+    name: str = Query(
+        ...,
+        title="Name",
+        description="Part of the name, at least 3 characters, case-insensitive.",
+        examples=["sorbonne"],
+    ),
+    token: Optional[str] = Query(
+        default=None,
+        title="Token",
+        description="token in the url to validate request",
+    ),
+    current_user: Optional[int] = Depends(get_optional_current_user),
+) -> List[EDMOOrganizationModel]:
+    """
+    **Search for organizations in EDMO** (European Directory of Marine Organisations), returns their EDMO code and official name.
+
+    Meant for suggesting an official organization when creating a new one. Empty list if EDMO is not reachable.
+
+    🔒 Any logged user, or an unlogged user creating an account, with the token received by email.
+    """
+    with OrganizationService() as sce:
+        with RightsThrower():
+            found = sce.search_edmo(current_user, name, token)
+    return [EDMOOrganizationModel(code=org.code, name=org.name) for org in found]
+
+
+@app_router.get(
     "/organizations",
     operation_id="get_organizations",
     tags=["organizations"],
@@ -723,11 +861,12 @@ def get_organizations(
     """
     with OrganizationService() as sce:
         org_ids = _split_num_list(ids)
-        organizations = sce.list(current_user, org_ids)
+        with RightsThrower():
+            organizations = sce.list(current_user, org_ids)
     return organizations
 
 
-@app.post(
+@app_router.post(
     "/organizations/create",
     operation_id="create_organization",
     tags=["organizations"],
@@ -735,22 +874,33 @@ def get_organizations(
 )
 def create_organization(
     organization: OrganizationModel = Body(...),
+    token: Optional[str] = Query(
+        default=None,
+        title="Token",
+        description="token in the url to validate request",
+    ),
     current_user: Optional[int] = Depends(get_optional_current_user),
 ) -> OrganizationIDT:
     """
     **Create a new organization**, return **NULL upon success.**
 
     🔒 Depending on logged user, different authorizations apply:
-    - An administrator or user administrator or logged project manager can create an organization.
-    - An ordinary logged user cannot create another organization this way.
+    - An administrator or user administrator can create organizations.
+    - Any other logged user can create one, e.g. when updating one's profile.
+    - An unlogged user creating an account can create one, with the token received by email.
+
+    For these last two, an organization they created before and that no person nor collection uses yet
+    is replaced by the new one.
     """
     with OrganizationService() as sce:
         with ValidityThrower(), RightsThrower():
-            org: OrganizationIDT = sce.create_organization(current_user, organization)
+            org: OrganizationIDT = sce.create_organization(
+                current_user, organization, token
+            )
     return org
 
 
-@app.put(
+@app_router.put(
     "/organizations/{organization_id}",
     operation_id="update_organization",
     tags=["organizations"],
@@ -777,7 +927,7 @@ def update_organization(
 # ######################## END OF ORGANIZATIONS
 
 
-@app.get(
+@app_router.get(
     "/guests",
     operation_id="get_guests",
     tags=["guests"],
@@ -810,7 +960,7 @@ def get_guests(
         return sce.list(current_user, guest_ids, fields=fields)
 
 
-@app.post(
+@app_router.post(
     "/guests/create",
     operation_id="create_guest",
     tags=["guests"],
@@ -836,7 +986,7 @@ def create_guest(
     return new_guest
 
 
-@app.put(
+@app_router.put(
     "/guests/{guest_id}",
     operation_id="update_guest",
     tags=["guests"],
@@ -860,7 +1010,7 @@ def update_guest(
             sce.update_guest(current_user, guest_id, guest)
 
 
-@app.get(
+@app_router.get(
     "/guests/search",
     operation_id="search_guest",
     tags=["guests"],
@@ -894,7 +1044,7 @@ def search_guest(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/guests/{guest_id}",
     operation_id="get_guest",
     tags=["guests"],
@@ -926,7 +1076,7 @@ def get_guest(
 # ######################## END OF PERSONS
 
 
-@app.post(
+@app_router.post(
     "/collections/create",
     operation_id="create_collection",
     tags=["collections"],
@@ -950,7 +1100,7 @@ def create_collection(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/collections",
     operation_id="list_collections",
     tags=["collections"],
@@ -970,7 +1120,7 @@ def list_collections(
         examples=["*default,fieldlist"],
     ),  # TODO: Unused param
     current_user: int = Depends(get_current_user),
-) -> List[CollectionBO]:
+) -> List[CollectionModel]:
     """
     **Search for collections.**
 
@@ -979,10 +1129,10 @@ def list_collections(
     with CollectionsService() as sce:
         with RightsThrower():
             matching_collections = sce.list(current_user, collection_ids)
-    return matching_collections
+        return [CollectionModel.model_validate(c) for c in matching_collections]
 
 
-@app.get(
+@app_router.get(
     "/collections/search",
     operation_id="search_collections",
     tags=["collections"],
@@ -1002,7 +1152,7 @@ def search_collections(
         examples=["*default,fieldlist"],
     ),
     current_user: int = Depends(get_current_user),
-) -> List[CollectionBO]:
+) -> List[CollectionModel]:
     """
     **Search for collections.**
 
@@ -1011,10 +1161,10 @@ def search_collections(
     with CollectionsService() as sce:
         with RightsThrower():
             matching_collections = sce.search(current_user, title)
-    return matching_collections
+        return [CollectionModel.model_validate(c) for c in matching_collections]
 
 
-@app.get(
+@app_router.get(
     "/collections/by_title",
     operation_id="collection_by_title",
     tags=["collections"],
@@ -1027,7 +1177,7 @@ def collection_by_title(
         description="Search by **exact** title.",
         examples=["My collection"],
     )
-) -> CollectionBO:
+) -> CollectionModel:
     """
     Return the **single collection with this title**.
 
@@ -1038,10 +1188,10 @@ def collection_by_title(
     with CollectionsService() as sce:
         with RightsThrower():
             matching_collection = sce.query_by_title(q)
-    return matching_collection
+        return CollectionModel.model_validate(matching_collection)
 
 
-@app.get(
+@app_router.get(
     "/collections/by_short_title",
     operation_id="collection_by_short_title",
     tags=["collections"],
@@ -1054,7 +1204,7 @@ def collection_by_short_title(
         description="Search by **exact** short title.",
         examples=["My coll"],
     )
-) -> CollectionBO:
+) -> CollectionModel:
     """
     Return the **single collection with this short title**.
 
@@ -1065,10 +1215,10 @@ def collection_by_short_title(
     with CollectionsService() as sce:
         with RightsThrower():
             matching_collection = sce.query_by_short_title(q)
-    return matching_collection
+        return CollectionModel.model_validate(matching_collection)
 
 
-@app.get(
+@app_router.get(
     "/collections/aggregated_projects_properties",
     operation_id="collection_aggregated_projects_properties",
     tags=["collections"],
@@ -1099,7 +1249,7 @@ def collection_aggregated_projects_properties(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/collections/{collection_id}",
     operation_id="get_collection",
     tags=["collections"],
@@ -1112,7 +1262,7 @@ def get_collection(
         examples=[1],
     ),
     current_user: int = Depends(get_current_user),
-) -> CollectionBO:
+) -> CollectionModel:
     """
     Returns **information about the collection** corresponding to the given id.
 
@@ -1125,10 +1275,10 @@ def get_collection(
             )
         if present_collection is None:
             raise HTTPException(status_code=404, detail="Collection not found")
-        return present_collection
+        return CollectionModel.model_validate(present_collection)
 
 
-@app.put(
+@app_router.put(
     "/collections/{collection_id}",
     operation_id="update_collection",
     tags=["collections"],
@@ -1157,7 +1307,7 @@ def update_collection(
             sce.update(current_user, collection_id, collection_update)
 
 
-@app.patch(
+@app_router.patch(
     "/collections/{collection_id}",
     operation_id="patch_collection",
     tags=["collections"],
@@ -1186,7 +1336,7 @@ def patch_collection(
             sce.update(current_user, collection_id, collection_update)
 
 
-@app.post(
+@app_router.post(
     "/collections/export/darwin_core",
     operation_id="darwin_core_format_export",
     tags=["collections"],
@@ -1219,7 +1369,7 @@ def darwin_core_format_export(
             return sce.run()
 
 
-@app.delete(
+@app_router.delete(
     "/collections/{collection_id}",
     operation_id="erase_collection",
     tags=["collections"],
@@ -1257,20 +1407,19 @@ MyORJSONResponse.register(ObjectSetQueryRsp, ObjectSetQueryRsp)
 MyORJSONResponse.register(CollectionBO, CollectionModel)
 MyORJSONResponse.register(CollectionAggregatedRsp, CollectionAggregatedRsp)
 MyORJSONResponse.register(Sample, SampleModel)
-MyORJSONResponse.register(ProjectColumns, ProjectColumnsModel)
 project_model_columns = plain_columns(ProjectModel)
 
 
 # TODO JCE - description
 # TODO TODO TODO: No verification of GET query parameters by FastAPI. pydantic does POST models OK.
-@app.get(
+@app_router.get(
     "/projects",
     operation_id="list_projects",
     tags=["projects"],
     response_model=List[ProjectModel],
     response_class=MyORJSONResponse,
 )
-async def list_projects(
+def list_projects(
     current_user: Optional[int] = Depends(get_optional_current_user),
     project_ids: Optional[str] = Query(
         default=None,
@@ -1332,20 +1481,20 @@ async def list_projects(
             window_start=window_start or 0,
             window_size=window_size or 0,
         )
-    # Pagination and sorting on genuine columns already happened in SQL above.
-    # This only covers derived/computed order fields that SQL can't sort on.
-    ret = sort_and_prune(ret, order_field, project_model_columns)
-    return MyORJSONResponse(ret)
+        # Pagination and sorting on genuine columns already happened in SQL above.
+        # This only covers derived/computed order fields that SQL can't sort on.
+        ret = sort_and_prune(ret, order_field, project_model_columns)
+        return MyORJSONResponse(ret)
 
 
-@app.get(
+@app_router.get(
     "/projects/search",
     operation_id="search_projects",
     tags=["projects"],
     response_model=List[ProjectModel],
     response_class=MyORJSONResponse,
 )
-async def search_projects(  # MyORJSONResponse -> JSONResponse -> Response -> await
+def search_projects(
     current_user: Optional[int] = Depends(get_optional_current_user),
     also_others: bool = Query(
         default=False,
@@ -1429,13 +1578,13 @@ async def search_projects(  # MyORJSONResponse -> JSONResponse -> Response -> aw
             window_start=window_start,
             window_size=window_size,
         )
-    # Pagination and sorting on genuine columns already happened in SQL above.
-    # This only covers derived/computed order fields that SQL can't sort on.
-    ret = sort_and_prune(ret, order_field, project_model_columns)
-    return MyORJSONResponse(ret)
+        # Pagination and sorting on genuine columns already happened in SQL above.
+        # This only covers derived/computed order fields that SQL can't sort on.
+        ret = sort_and_prune(ret, order_field, project_model_columns)
+        return MyORJSONResponse(ret)
 
 
-@app.post(
+@app_router.post(
     "/projects/create",
     operation_id="create_project",
     tags=["projects"],
@@ -1462,7 +1611,7 @@ def create_project(
     return ret
 
 
-@app.post(
+@app_router.post(
     "/projects/{project_id}/subset",
     operation_id="project_subset",
     tags=["projects"],
@@ -1488,7 +1637,7 @@ def project_subset(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/projects/{project_id}",
     operation_id="project_query",
     tags=["projects"],
@@ -1505,7 +1654,7 @@ def project_query(
         examples=[False],
     ),
     current_user: Optional[int] = Depends(get_optional_current_user),
-) -> ProjectBO:
+) -> ProjectModel:
     """
     **Returns project** if it exists for current user, eventually for managing it.
     """
@@ -1513,10 +1662,10 @@ def project_query(
         for_managing = bool(for_managing)
         with RightsThrower():
             ret = sce.query(current_user, project_id, for_managing, for_update=False)
-        return ret
+        return ProjectModel.model_validate(ret)
 
 
-@app.get(
+@app_router.get(
     "/projects/{project_id}/collections",
     operation_id="project_collections",
     tags=["projects"],
@@ -1537,46 +1686,14 @@ def project_collections(
         return ret
 
 
-@app.get(
-    "/project_set/projects",
-    operation_id="project_set_get_projects",
-    tags=["projects"],
-    response_model=List[ProjectColumnsModel],
-    response_class=MyORJSONResponse,  # Force the ORJSON encoder
-)
-async def project_set_get_projects(  # MyORJSONResponse -> JSONResponse -> Response -> await
-    ids: str = Query(
-        ...,
-        title="Ids",
-        description="String containing the list of one or more project id separated by non-num char. \n \n **If several ids are provided**, one stat record will be returned per project.",
-        examples=["1"],
-    ),
-    fields: Optional[str] = Query(
-        default="*default",
-        title="Fields",
-        description="Return the default fields (typically used in conjunction with an additional field list). To return selected fields.",
-        examples=["*default,fieldlist"],
-    ),
-    current_user: Optional[int] = Depends(get_optional_current_user),
-) -> MyORJSONResponse:  # List[ProjectColumnsModel]
-    """
-    **Returns projects statistics**, i.e. used taxa and classification states.
-    """
-    with ProjectsService() as sce:
-        num_prj_ids = _split_num_list(ids)
-        with RightsThrower():
-            ret = sce.read_projects_columns(current_user, num_prj_ids, fields)
-    return MyORJSONResponse(ret)
-
-
-@app.get(
+@app_router.get(
     "/project_set/taxo_stats",
     operation_id="project_set_get_stats",
     tags=["projects"],
     response_model=List[ProjectTaxoStatsModel],
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
 )
-async def project_set_get_stats(  # MyORJSONResponse -> JSONResponse -> Response -> await
+def project_set_get_stats(
     ids: str = Query(
         ...,
         title="Ids",
@@ -1594,6 +1711,44 @@ async def project_set_get_stats(  # MyORJSONResponse -> JSONResponse -> Response
     """
     **Returns projects statistics**, i.e. used taxa and classification states.
     """
+    return _project_set_get_stats(current_user, ids, taxa_ids, None)
+
+
+@app_router.post(
+    "/project_set/taxo_stats",
+    operation_id="project_set_get_stats_post",
+    tags=["projects"],
+    response_model=List[ProjectTaxoStatsModel],
+    response_class=MyORJSONResponse,  # Force the ORJSON encoder
+)
+def project_set_get_stats_post(
+    ids: str = Query(
+        ...,
+        title="Ids",
+        description="String containing the list of one or more project id separated by non-num char. \n \n **If several ids are provided**, one stat record will be returned per project.",
+        examples=["1"],
+    ),
+    taxa_ids: str = Query(
+        title="Taxa Ids",
+        description="**If several taxa_ids are provided**, one stat record will be returned per requested taxa, if populated.\n \n **If taxa_ids is all**, all valued taxa in the project(s) are returned.",
+        default="",
+        examples=["all"],
+    ),
+    filters: ProjectFilters = Body(...),
+    current_user: Optional[int] = Depends(get_optional_current_user),
+) -> MyORJSONResponse:  # List[ProjectTaxoStats]
+    """
+    **Returns projects statistics**, i.e. used taxa and classification states, with filters in the JSON body.
+    """
+    return _project_set_get_stats(current_user, ids, taxa_ids, filters)
+
+
+def _project_set_get_stats(
+    current_user: Optional[int],
+    ids: str,
+    taxa_ids: str,
+    filters: Optional[ProjectFilters],
+) -> MyORJSONResponse:
     with ProjectsService() as sce:
         num_prj_ids = _split_num_list(ids)
         taxa_ids_call: Union[str, List[int]]
@@ -1602,11 +1757,16 @@ async def project_set_get_stats(  # MyORJSONResponse -> JSONResponse -> Response
         else:
             taxa_ids_call = _split_num_list(taxa_ids)
         with RightsThrower():
-            ret = sce.read_stats(current_user, num_prj_ids, taxa_ids_call)
+            ret = sce.read_stats(
+                current_user,
+                num_prj_ids,
+                taxa_ids_call,
+                filters.base() if filters is not None else None,
+            )
     return MyORJSONResponse(ret)
 
 
-@app.get(
+@app_router.get(
     "/project_set/user_stats",
     operation_id="project_set_get_user_stats",
     tags=["projects"],
@@ -1655,7 +1815,7 @@ def project_set_get_user_stats(
         return ret
 
 
-@app.get(
+@app_router.get(
     "/project_set/column_stats",
     operation_id="project_set_get_column_stats",
     tags=["projects"],
@@ -1724,7 +1884,7 @@ def project_set_get_column_stats(
         return ret
 
 
-@app.post(
+@app_router.post(
     "/projects/{project_id}/dump",
     operation_id="project_dump",
     tags=["projects"],
@@ -1748,7 +1908,7 @@ def project_dump(
         return sce.run(sys.stdout)
 
 
-@app.post(
+@app_router.post(
     "/projects/{project_id}/merge",
     operation_id="project_merge",
     tags=["projects"],
@@ -1785,7 +1945,7 @@ def project_merge(
             return sce.run(current_user)
 
 
-@app.get(
+@app_router.get(
     "/projects/{project_id}/check",
     operation_id="project_check",
     tags=["projects"],
@@ -1820,7 +1980,7 @@ def project_check(
             return sce.run(current_user)
 
 
-@app.get(
+@app_router.get(
     "/projects/{project_id}/stats",
     operation_id="project_stats",
     tags=["projects"],
@@ -1868,7 +2028,7 @@ def project_stats(
             return sce.run(current_user)
 
 
-@app.post(
+@app_router.post(
     "/projects/{project_id}/recompute_geo",
     operation_id="project_recompute_geography",
     tags=["projects"],
@@ -1892,7 +2052,7 @@ def project_recompute_geography(
             sce.recompute_geo(current_user, project_id)
 
 
-@app.post(
+@app_router.post(
     "/projects/{project_id}/recompute_sunpos",
     operation_id="project_recompute_sunpos",
     tags=["projects"],
@@ -1916,7 +2076,7 @@ def project_recompute_sunpos(
             return sce.recompute_sunpos(current_user, project_id)
 
 
-@app.post(
+@app_router.post(
     "/file_import/{project_id}",
     operation_id="import_file",
     tags=["projects"],
@@ -1938,7 +2098,7 @@ def import_file(
     return ret
 
 
-@app.post(
+@app_router.post(
     "/simple_import/{project_id}",
     operation_id="simple_import",
     tags=["projects"],
@@ -1966,7 +2126,7 @@ def simple_import(
     return ret
 
 
-@app.delete(
+@app_router.delete(
     "/projects/{project_id}",
     operation_id="erase_project",
     tags=["projects"],
@@ -1999,7 +2159,7 @@ def erase_project(
             return sce.delete(current_user, project_id, only_objects)
 
 
-@app.put(
+@app_router.put(
     "/projects/{project_id}",
     operation_id="update_project",
     tags=["projects"],
@@ -2028,7 +2188,7 @@ def update_project(
         ssce.wait()
 
 
-@app.patch(
+@app_router.patch(
     "/projects/{project_id}",
     operation_id="patch_project",
     tags=["projects"],
@@ -2056,7 +2216,7 @@ def patch_project(
         ssce.wait()
 
 
-@app.put(
+@app_router.put(
     "/projects/{project_id}/prediction_settings",
     operation_id="set_project_predict_settings",
     tags=["projects"],
@@ -2090,7 +2250,7 @@ def set_project_predict_settings(
 # ######################## END OF PROJECT
 
 
-@app.post(
+@app_router.post(
     "/object_set/{project_id}/similarity_search/{object_id}",
     operation_id="get_object_set_similarity_search",
     tags=["objects"],
@@ -2117,12 +2277,13 @@ def object_similarity_search(
     Returns, in given project, the objects matching the filter and similar to the queried one.
     """
     with SimilaritySearchForProject(project_id, object_id, filters.base(), size) as sce:
-        sim_search_rsp = sce.similarity_search(current_user)
+        with RightsThrower():
+            sim_search_rsp = sce.similarity_search(current_user)
 
     return sim_search_rsp
 
 
-@app.get(
+@app_router.get(
     "/samples/search",
     operation_id="samples_search",
     tags=["samples"],
@@ -2145,7 +2306,75 @@ def samples_search(
 ) -> List[SampleModel]:
     """
     **Search for samples.**
+
+    For long project lists, which could exceed URL length limits, use POST on the same path
+    with the same parameters in a JSON body.
     """
+    return _samples_search(current_user, project_ids, id_pattern)
+
+
+@app_router.post(
+    "/samples/search",
+    operation_id="samples_search_post",
+    tags=["samples"],
+    response_model=List[SampleModel],
+)
+def samples_search_post(
+    request: Request,
+    req: SamplesSearchReq = Body(...),
+    current_user: Optional[int] = Depends(get_optional_current_user),
+) -> List[SampleModel]:
+    """
+    **Search for samples**, parameters in the JSON body.
+
+    Same as GET /samples/search, for long project lists which could exceed URL length limits.
+
+    `project_ids` and `id_pattern` must be in the body only: also sending one of them in the query string
+    is refused with a 422 error.
+    """
+    for a_param in ("project_ids", "id_pattern"):
+        _refuse_in_both(
+            "samples search", a_param, a_param in request.query_params, True
+        )
+    return _samples_search(current_user, req.project_ids, req.id_pattern)
+
+
+@app_router.post(
+    "/samples/map_points",
+    operation_id="samples_map_points",
+    tags=["samples"],
+    response_model=List[SampleMapPointModel],
+)
+def samples_map_points(
+    req: SampleMapPointsReq = Body(...),
+    current_user: Optional[int] = Depends(get_optional_current_user),
+) -> List[SampleMapPointModel]:
+    """
+    **Located samples of projects, for a map.**
+
+    Samples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,
+    every sample is returned with `nb_samples` 1. Beyond, they are grouped by latitude and longitude rounded
+    to `precision` decimals: one point per cell, with its number of samples, lowest sample id and projects.
+    """
+    with SamplesService() as sce:
+        proj_ids = _split_num_list(req.project_ids)
+        with RightsThrower():
+            points = sce.map_points(
+                current_user,
+                proj_ids,
+                req.north,
+                req.south,
+                req.west,
+                req.east,
+                req.max_samples,
+                req.precision,
+            )
+        return [SampleMapPointModel.model_validate(pt) for pt in points]
+
+
+def _samples_search(
+    current_user: Optional[int], project_ids: str, id_pattern: str
+) -> List[SampleModel]:
     with SamplesService() as sce:
         proj_ids = _split_num_list(project_ids)
         with RightsThrower():
@@ -2153,7 +2382,7 @@ def samples_search(
         return [SampleModel.model_validate(sam) for sam in ret]
 
 
-@app.get(
+@app_router.get(
     "/sample_set/taxo_stats",
     operation_id="sample_set_get_stats",
     tags=["samples"],
@@ -2198,7 +2427,7 @@ def sample_set_get_stats(
         return ret
 
 
-@app.post(
+@app_router.post(
     "/sample_set/update",
     operation_id="update_samples",
     tags=["samples"],
@@ -2222,7 +2451,7 @@ def update_samples(
             )
 
 
-@app.get(
+@app_router.get(
     "/sample/{sample_id}",
     operation_id="sample_query",
     tags=["samples"],
@@ -2248,7 +2477,7 @@ def sample_query(
 # ######################## END OF SAMPLE
 
 
-@app.get(
+@app_router.get(
     "/acquisitions/search",
     operation_id="acquisitions_search",
     tags=["acquisitions"],
@@ -2269,7 +2498,7 @@ def acquisitions_search(
         return [AcquisitionModel.model_validate(acq) for acq in ret]
 
 
-@app.post(
+@app_router.post(
     "/acquisition_set/update",
     operation_id="update_acquisitions",
     tags=["acquisitions"],
@@ -2291,7 +2520,7 @@ def update_acquisitions(
             )
 
 
-@app.get(
+@app_router.get(
     "/acquisition/{acquisition_id}",
     operation_id="acquisition_query",
     tags=["acquisitions"],
@@ -2319,7 +2548,7 @@ def acquisition_query(
 # ######################## END OF ACQUISITION
 
 
-@app.get(
+@app_router.get(
     "/instruments/",
     operation_id="instrument_query",
     tags=["instruments"],
@@ -2351,10 +2580,44 @@ def instrument_query(
         return ret
 
 
+@app_router.get(
+    "/instruments/cnn_networks",
+    operation_id="instrument_cnn_networks",
+    tags=["instruments"],
+    response_model=Dict[str, List[str]],
+    responses={
+        200: {
+            "content": {
+                "application/json": {
+                    "example": {
+                        "FlowCam": ["flowcam", "flowcam_macro_2024-04"],
+                        "UVP5HD": ["UVP5HD-2024-01"],
+                    }
+                }
+            }
+        }
+    },
+)
+def instrument_cnn_networks(
+    instrument: Optional[str] = Query(
+        default=None,
+        title="Instrument",
+        description="Only return the CNN networks for this instrument.",
+        examples=["UVP5HD"],
+    )
+) -> Dict[str, List[str]]:
+    """
+    Returns the CNN networks (deep feature extractors) which can be used for each instrument,
+    from the available networks whose name starts with the instrument one.
+    """
+    with InstrumentsService() as sce:
+        return sce.cnn_networks(instrument)
+
+
 # ######################## END OF INSTRUMENT
 
 
-@app.post(
+@app_router.post(
     "/process_set/update",
     operation_id="update_processes",
     tags=["processes"],
@@ -2376,7 +2639,7 @@ def update_processes(
             )
 
 
-@app.get(
+@app_router.get(
     "/process/{process_id}",
     operation_id="process_query",
     tags=["processes"],
@@ -2409,15 +2672,14 @@ def process_query(
 # TODO /query pas bon!
 
 
-@app.post(
+@app_router.post(
     "/object_set/{project_id}/query",
     operation_id="get_object_set",
     tags=["objects"],
     response_model=ObjectSetQueryRsp,
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
 )
-async def get_object_set(
-    # MyORJSONResponse -> JSONResponse -> Response -> await
+def get_object_set(
     project_id: int = Path(
         ..., description="Internal, numeric id of the project.", examples=[1]
     ),
@@ -2427,6 +2689,9 @@ async def get_object_set(
         description="""
 
 Specify the needed object (and ancillary entities) fields.
+
+May instead be sent as `fields` in the JSON body, useful for long lists which could exceed URL length limits.
+Sending it in both the query string and the body is refused with a 422 error.
 
 It follows the naming convention 'prefix.field' : Prefix is either 'obj' for main object, 'fre' for free fields, 'img' for the visible image.
 
@@ -2482,11 +2747,26 @@ Allows to return only a slice of the result, by returning a _maximum_ of window_
 If no **unique order** is specified, the result can vary for same call and conditions.""",
         examples=["100"],
     ),
+    img_order: int = Query(
+        default=1,
+        ge=1,
+        title="Image position",
+        description="""
+Selects which image to return for each object, by order of increasing `imgrank`.
+`1` (the default) returns the first/visible image, `2` the second one, and so on.
+When `img.` fields are requested, objects with fewer than `img_order` images are omitted from the result.""",
+        examples=["1"],
+    ),
     current_user: Optional[int] = Depends(get_optional_current_user),
 ) -> MyORJSONResponse:
     """
     Returns **filtered object Ids** for the given project.
     """
+    _refuse_in_both(
+        "object_set query", "fields", fields is not None, filters.fields is not None
+    )
+    if filters.fields is not None:
+        fields = filters.fields
     return_fields = None
     if fields is not None:
         return_fields = fields.split(",")
@@ -2503,6 +2783,7 @@ If no **unique order** is specified, the result can vary for same call and condi
                 order_field,
                 window_start,
                 window_size,
+                img_order,
             )
     rsp.total_ids = total
     rsp.object_ids = [with_p[0] for with_p in obj_with_parents]
@@ -2511,20 +2792,21 @@ If no **unique order** is specified, the result can vary for same call and condi
     rsp.project_ids = [with_p[3] for with_p in obj_with_parents]
     rsp.details = details
     api_logger.info(
-        "ObjectSetQuery(prj=%s, flt=%s, ord=%s, ret=%s, winf=%s, wint=%s, seen_ms=%.2f)",
+        "ObjectSetQuery(prj=%s, flt=%s, ord=%s, ret=%s, winf=%s, wint=%s, imgrank=%s, seen_ms=%.2f)",
         project_id,
         filters.min_base(),
         repr(order_field),
         return_fields,
         window_start,
         window_size,
+        img_order,
         (time.time() - before) * 1000,
     )
     # Serialize
     return MyORJSONResponse(rsp)
 
 
-@app.post(
+@app_router.post(
     "/object_set/{project_id:int}/summary",
     operation_id="get_object_set_summary",
     tags=["objects"],
@@ -2566,7 +2848,7 @@ def get_object_set_summary(
         return rsp
 
 
-@app.post(
+@app_router.post(
     "/object_set/{project_id}/reset_to_predicted",
     operation_id="reset_object_set_to_predicted",
     tags=["objects"],
@@ -2590,7 +2872,7 @@ def force_object_set_to_predicted(
             return sce.force_to_predicted(current_user, project_id, filters.base())
 
 
-@app.post(
+@app_router.post(
     "/object_set/{project_id}/revert_to_history",
     operation_id="revert_object_set_to_history",
     tags=["objects"],
@@ -2633,7 +2915,7 @@ def revert_object_set_to_history(
     return ret
 
 
-@app.post(
+@app_router.post(
     "/object_set/{project_id}/reclassify",
     operation_id="reclassify_object_set",
     tags=["objects"],
@@ -2674,7 +2956,7 @@ def reclassify_object_set(
         return nb_impacted
 
 
-@app.post(
+@app_router.post(
     "/object_set/update",
     operation_id="update_object_set",
     tags=["objects"],
@@ -2699,7 +2981,7 @@ def update_object_set(
             )
 
 
-@app.post(
+@app_router.post(
     "/object_set/classify",
     operation_id="classify_object_set",
     tags=["objects"],
@@ -2738,7 +3020,7 @@ def classify_object_set(
         return ret
 
 
-@app.post(
+@app_router.post(
     "/object_set/classify_auto",
     operation_id="classify_auto_object_set",
     tags=["objects"],
@@ -2762,7 +3044,7 @@ def classify_auto_object_set(
     return classify_auto_mult_object_set(req2, current_user)
 
 
-@app.post(
+@app_router.post(
     "/object_set/classify_auto_multiple",
     operation_id="classify_auto_mult_object_set",
     tags=["objects"],
@@ -2800,14 +3082,14 @@ def classify_auto_mult_object_set(
 
 
 # TODO: For small lists we could have a GET
-@app.post(
+@app_router.post(
     "/object_set/parents",
     operation_id="query_object_set_parents",
     tags=["objects"],
     response_model=ObjectSetQueryRsp,
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
 )
-async def query_object_set_parents(  # MyORJSONResponse -> JSONResponse -> Response -> await
+def query_object_set_parents(
     object_ids: ObjectIDListT = Body(
         ...,
         title="Object IDs list",
@@ -2831,7 +3113,7 @@ async def query_object_set_parents(  # MyORJSONResponse -> JSONResponse -> Respo
     return rsp
 
 
-@app.post(
+@app_router.post(
     "/object_set/export",
     operation_id="export_object_set",
     tags=["objects"],
@@ -2855,7 +3137,7 @@ def export_object_set(
     return rsp
 
 
-@app.post(
+@app_router.post(
     "/object_set/export/general",
     operation_id="export_object_set_general",
     tags=["objects"],
@@ -2877,7 +3159,7 @@ def export_object_set_general(
     return rsp
 
 
-@app.post(
+@app_router.post(
     "/object_set/export/summary",
     operation_id="export_object_set_summary",
     tags=["objects"],
@@ -2899,7 +3181,7 @@ def export_object_set_summary(
     return rsp
 
 
-@app.post(
+@app_router.post(
     "/object_set/export/backup",
     operation_id="export_object_set_backup",
     tags=["objects"],
@@ -2922,7 +3204,7 @@ def export_object_set_backup(
     return rsp
 
 
-@app.post(
+@app_router.post(
     "/object_set/predict",
     operation_id="predict_object_set",
     tags=["objects"],
@@ -2942,7 +3224,7 @@ def predict_object_set(
     return rsp
 
 
-@app.post(
+@app_router.post(
     "/object_set/predictions",
     operation_id="object_set_predictions",
     tags=["objects"],
@@ -2966,7 +3248,7 @@ def query_object_set_predictions(
     return rsp
 
 
-@app.delete(
+@app_router.delete(
     "/object_set/",
     operation_id="erase_object_set",
     tags=["objects"],
@@ -2993,7 +3275,7 @@ def erase_object_set(
             return sce.delete(current_user, object_ids)
 
 
-@app.get(
+@app_router.get(
     "/object/{object_id}",
     operation_id="object_query",
     tags=["object"],
@@ -3004,7 +3286,7 @@ def object_query(
         ..., description="Internal, the unique numeric id of this object.", examples=[1]
     ),
     current_user: Optional[int] = Depends(get_optional_current_user),
-) -> ObjectBO:
+) -> ObjectModel:
     """
     Returns **information about the object** corresponding to the given id.
 
@@ -3015,10 +3297,10 @@ def object_query(
             ret = sce.query(current_user, object_id)
         if ret is None:
             raise HTTPException(status_code=404, detail="Object not found")
-        return ret
+        return ObjectModel.model_validate(ret)
 
 
-@app.get(
+@app_router.get(
     "/object/{object_id}/history",
     operation_id="object_query_history",
     tags=["object"],
@@ -3076,7 +3358,7 @@ def object_query_history(
 # ######################## END OF OBJECT
 
 
-@app.get(
+@app_router.get(
     "/taxa",
     operation_id="query_root_taxa",
     tags=["Taxonomy Tree"],
@@ -3091,7 +3373,7 @@ def query_root_taxa() -> List[TaxonBO]:
         return ret
 
 
-@app.get(
+@app_router.get(
     "/taxa/status",
     operation_id="taxa_tree_status",
     tags=["Taxonomy Tree"],
@@ -3110,7 +3392,7 @@ def taxa_tree_status(
         )
 
 
-@app.get(
+@app_router.get(
     "/taxa/reclassification_stats",
     operation_id="reclassif_stats",
     tags=["Taxonomy Tree"],
@@ -3153,7 +3435,7 @@ def reclassif_stats(
         description="String containing the list of one or more taxa id separated by non-num char.",
         examples=["12876"],
     ),
-    current_user: Optional[int] = Depends(get_optional_current_user),
+    current_user: int = Depends(get_current_user),
 ) -> List[TaxonBO]:
     """
     Dig into reclassification logs and, for each input category id, **determine the most chosen target category,
@@ -3170,7 +3452,7 @@ def reclassif_stats(
 
 
 # TODO JCE
-@app.get(
+@app_router.get(
     "/taxa/reclassification_history/{project_id}",
     operation_id="reclassif_project_stats",
     tags=["Taxonomy Tree"],
@@ -3191,7 +3473,7 @@ def reclassif_project_stats(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/taxon/{taxon_id}",
     operation_id="query_taxa",
     tags=["Taxonomy Tree"],
@@ -3241,7 +3523,7 @@ def query_taxa(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/taxon/{taxon_id}/usage",
     operation_id="query_taxa_usage",
     tags=["Taxonomy Tree"],
@@ -3265,7 +3547,7 @@ def query_taxa_usage(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/taxon_set/search",
     operation_id="search_taxa",
     tags=["Taxonomy Tree"],
@@ -3302,14 +3584,14 @@ def search_taxa(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/taxon_set/query",
     operation_id="query_taxa_set",
     tags=["Taxonomy Tree"],
     response_model=List[TaxonModel],
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
 )
-async def query_taxa_set(  # MyORJSONResponse -> JSONResponse -> Response -> await
+def query_taxa_set(
     ids: str = Query(
         ...,
         title="Ids",
@@ -3327,14 +3609,14 @@ async def query_taxa_set(  # MyORJSONResponse -> JSONResponse -> Response -> awa
     return MyORJSONResponse(ret)
 
 
-@app.get(
+@app_router.get(
     "/taxon_set/wormsification",
     operation_id="wormsification_taxa_set",
     tags=["Taxonomy Tree"],
     response_model=Dict[str, TaxonModel],
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
 )
-def wormsification_taxa_set(  # MyORJSONResponse -> JSONResponse -> Response -> await
+def wormsification_taxa_set(
     ids: str = Query(
         ...,
         title="Ids",
@@ -3353,7 +3635,7 @@ def wormsification_taxa_set(  # MyORJSONResponse -> JSONResponse -> Response -> 
     return MyORJSONResponse(ret)
 
 
-@app.get(
+@app_router.get(
     "/taxon/central/{taxon_id}",
     operation_id="get_taxon_in_central",
     tags=["Taxonomy Tree"],
@@ -3377,7 +3659,9 @@ def get_taxon_in_central(
 # TODO JCE - examples description
 # Below pragma is because we need the same params as EcoTaxoServer, but we just relay them
 # noinspection PyUnusedLocal
-@app.put("/taxon/central", operation_id="add_taxon_in_central", tags=["Taxonomy Tree"])
+@app_router.put(
+    "/taxon/central", operation_id="add_taxon_in_central", tags=["Taxonomy Tree"]
+)
 def add_taxon_in_central(
     request: Request,  # injected by FastAPI
     name: str = Query(
@@ -3429,7 +3713,7 @@ def add_taxon_in_central(
         return sce.add_taxon(current_user, params)
 
 
-@app.get(
+@app_router.get(
     "/taxa/stats/push_to_central",
     operation_id="push_taxa_stats_in_central",
     tags=["Taxonomy Tree"],
@@ -3444,7 +3728,7 @@ def push_taxa_stats_in_central(
         return sce.push_stats()
 
 
-@app.get(
+@app_router.get(
     "/taxa/pull_from_central",
     operation_id="pull_taxa_update_from_central",
     tags=["Taxonomy Tree"],
@@ -3462,7 +3746,7 @@ def pull_taxa_update_from_central(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/worms/{aphia_id}",
     operation_id="query_taxa_in_worms",
     tags=["Taxonomy Tree"],
@@ -3482,7 +3766,7 @@ def query_taxa_in_worms(
     return None
 
 
-@app.get(
+@app_router.get(
     "/searchworms/{name}",
     operation_id="search_worms_name",
     tags=["Taxonomy Tree"],
@@ -3500,7 +3784,7 @@ def search_worms_name(
     return ret
 
 
-@app.post(
+@app_router.post(
     "/addworms/",
     operation_id="add_worms_taxon",
     tags=["Taxonomy Tree"],
@@ -3518,7 +3802,7 @@ def add_worms_taxon(
             return sce.add_worms_taxon(taxon.aphia_id, _current_user)
 
 
-@app.put(
+@app_router.put(
     "/taxo_recast",
     operation_id="update_taxonomy_recast",
     tags=["Taxonomy Tree"],
@@ -3537,7 +3821,7 @@ def update_taxonomy_recast(
             sce.update_taxonomy_recast(current_user, recast)
 
 
-@app.get(
+@app_router.get(
     "/taxo_recast",
     operation_id="get_taxonomy_recast",
     tags=["Taxonomy Tree"],
@@ -3577,7 +3861,7 @@ def get_taxonomy_recast(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/taxo_recast/search",
     operation_id="search_taxonomy_recast",
     tags=["Taxonomy Tree"],
@@ -3615,7 +3899,7 @@ def search_taxonomy_recast(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/taxo_worms",
     operation_id="get_taxonomy_worms",
     tags=["Taxonomy Tree"],
@@ -3645,7 +3929,7 @@ def get_taxonomy_worms(
 # ######################## END OF TAXA_REF
 
 
-@app.get(
+@app_router.get(
     "/admin/images/{project_id}/digest",
     operation_id="digest_project_images",
     tags=["WIP"],
@@ -3669,7 +3953,7 @@ def digest_project_images(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/admin/images/cleanup1",
     operation_id="cleanup_images_1",
     tags=["WIP"],
@@ -3695,7 +3979,7 @@ def cleanup_images_1(
     return ret
 
 
-@app.get(
+@app_router.get(
     "/admin/nightly",
     operation_id="nightly_maintenance",
     tags=["WIP"],
@@ -3712,30 +3996,48 @@ def nightly_maintenance(current_user: int = Depends(get_current_user)) -> int:
     return ret
 
 
-@app.get(
+@app_router.get(
+    "/admin/files_cleanup",
+    operation_id="files_cleanup",
+    tags=["WIP"],
+    include_in_schema=False,
+    response_model=int,
+)
+def files_cleanup(
+    older_than: Optional[int] = Query(default=None, ge=1),
+    current_user: int = Depends(get_current_user),
+) -> int:
+    """Clean up old user files and temporary uploads."""
+    with FilesCleanupService() as sce:
+        with RightsThrower():
+            ret: int = sce.run(current_user, older_than)
+    return ret
+
+
+@app_router.get(
     "/admin/monitor",
     operation_id="activity_monitor",
     tags=["MONITOR"],
     include_in_schema=False,
     response_model=str,
 )
-async def activity_monitor(
+def activity_monitor(
     _current_user: int = Depends(get_current_user),
-) -> FileResponse:  # async due to FileResponse
+) -> FileResponse:
     """
     Return some API endpoints activity log
     """
     return FileResponse(str(MONITOR_LOG_PATH))
 
 
-@app.get(
+@app_router.get(
     "/admin/db/query",
     operation_id="db_direct_query",
     tags=["admin"],
     include_in_schema=True,
     response_class=MyORJSONResponse,
 )
-async def direct_db_query(  # MyORJSONResponse -> JSONResponse -> Response -> await
+def direct_db_query(
     q: str = Query(
         ...,
         title="Query",
@@ -3755,10 +4057,69 @@ async def direct_db_query(  # MyORJSONResponse -> JSONResponse -> Response -> aw
     return MyORJSONResponse(ret)
 
 
+@app_router.post(
+    "/admin/technical_export",
+    operation_id="technical_export",
+    tags=["admin"],
+    include_in_schema=True,
+    response_model=int,
+)
+def technical_export(
+    project_id: int = Query(
+        ..., description="Internal, numeric id of the project.", examples=[1]
+    ),
+    current_user: int = Depends(get_current_user),
+) -> int:
+    """
+    Start a technical PG dump-like export job for the given project, including its vault images.
+
+    🔒 Current user needs *Manage* right on the requested project (or Admin).
+    """
+    with Technical(project_id=project_id) as sce:
+        with RightsThrower():
+            rsp = sce.run(current_user)
+    return rsp.job_id
+
+
+@app_router.post(
+    "/admin/technical_import",
+    operation_id="technical_import",
+    tags=["admin"],
+    include_in_schema=True,
+    response_model=int,
+)
+def technical_import(
+    archive_name: str = Query(
+        ...,
+        description="Name (or relative path) of the .tar.zst archive in the current user's directory.",
+        examples=["export__TEK_1_20261127_0742.tar.zst"],
+    ),
+    target_project_id: Optional[int] = Query(
+        None,
+        ge=1,
+        description="Optional target project ID to move all imported data to instead of the original project ID.",
+        examples=[42],
+    ),
+    current_user: int = Depends(get_current_user),
+) -> int:
+    """
+    Start a technical PG dump-like import job for a project archive (.tar.zst)
+    from the current user's directory.
+
+    🔒 Admin only (requires ENABLE_TECH_IMPORT to be enabled).
+    """
+    with TechnicalImportService(
+        archive_name=archive_name, target_project_id=target_project_id
+    ) as sce:
+        with RightsThrower():
+            job_id = sce.run(current_user)
+    return job_id
+
+
 # ######################## END OF ADMIN
 
 
-@app.get(
+@app_router.get(
     "/jobs/", operation_id="list_jobs", tags=["jobs"], response_model=List[JobModel]
 )
 def list_jobs(
@@ -3777,11 +4138,11 @@ def list_jobs(
     job_status: Optional[DBJobStateEnum] = Query(
         None,
         title="Job status",
-        description="The job status: P(ending), R(unning), A(sking), E(rror), F(inished).",
+        description="The job status: P(ending), S(tarting), R(unning), A(sking), E(rror), F(inished).",
         examples=[DBJobStateEnum.Finished],
     ),
     current_user: int = Depends(get_current_user),
-) -> List[JobBO]:
+) -> List[JobModel]:
     """
     **Return the jobs** for current user, or all of them if admin is asked for.
     Optional filters on type and status can be provided.
@@ -3789,10 +4150,37 @@ def list_jobs(
     with JobCRUDService() as sce:
         with RightsThrower():
             ret: List[JobBO] = sce.list(current_user, for_admin, job_type, job_status)
-    return ret
+        return [JobModel.model_validate(j) for j in ret]
 
 
-@app.get(
+@app_router.get(
+    "/jobs/unfinished_predictions",
+    operation_id="count_unfinished_prediction_jobs",
+    tags=["jobs"],
+    response_model=int,
+)
+def count_unfinished_prediction_jobs(
+    project_id: int = Query(
+        ...,
+        title="Project Id",
+        description="Internal, numeric id of the project targeted by the jobs.",
+        examples=[1],
+    ),
+    current_user: int = Depends(get_current_user),
+) -> int:
+    """
+    **Return the number of unfinished Prediction jobs** targeting the given project.
+
+    A job is unfinished unless it is Finished or in Error.
+
+    Any authenticated user is allowed, regardless of their rights on the project.
+    """
+    with JobCRUDService() as sce:
+        with RightsThrower():
+            return sce.unfinished_predictions_count(current_user, project_id)
+
+
+@app_router.get(
     "/jobs/{job_id}/", operation_id="get_job", tags=["jobs"], response_model=JobModel
 )
 def get_job(
@@ -3802,17 +4190,17 @@ def get_job(
         examples=[47445],
     ),
     current_user: int = Depends(get_current_user),
-) -> JobBO:
+) -> JobModel:
     """
     Returns **information about the job** corresponding to the given id.
     """
     with JobCRUDService() as sce:
         with RightsThrower():
             ret: JobBO = sce.query(current_user, job_id)
-    return ret
+        return JobModel.model_validate(ret)
 
 
-@app.post(
+@app_router.post(
     "/jobs/{job_id}/answer",
     operation_id="reply_job_question",
     tags=["jobs"],
@@ -3844,7 +4232,7 @@ def reply_job_question(
             sce.reply(current_user, job_id, reply)
 
 
-@app.get(
+@app_router.get(
     "/jobs/{job_id}/restart",
     operation_id="restart_job",
     tags=["jobs"],
@@ -3870,8 +4258,8 @@ def restart_job(
             sce.restart(current_user, job_id)
 
 
-@app.get("/jobs/{job_id}/log", operation_id="get_job_log_file", tags=["jobs"])
-async def get_job_log_file(  # async due to FileResponse
+@app_router.get("/jobs/{job_id}/log", operation_id="get_job_log_file", tags=["jobs"])
+def get_job_log_file(
     job_id: int = Path(
         ...,
         description="Internal, the unique numeric id of this job.",
@@ -3890,26 +4278,29 @@ async def get_job_log_file(  # async due to FileResponse
     return FileResponse(str(path))
 
 
-@app.get(
+@app_router.get(
     "/jobs/{job_id}/file",
     operation_id="get_job_file",
     tags=["jobs"],
     responses={
         200: {
-            "content": {"application/zip": {}, "text/tab-separated-values": {}},
+            "content": {
+                "application/zip": {},
+                "text/tab-separated-values": {},
+                "application/zstd": {},
+            },
             "description": "Return the produced file.",
         }
     },
 )
-async def get_job_file(  # async due to StreamingResponse
+def get_job_file(
     job_id: int = Path(
         ...,
         description="Internal, the unique numeric id of this job.",
         examples=[47445],
     ),
     current_user: int = Depends(get_current_user),
-    range_header: Optional[str] = Header(None, alias="Range"),
-) -> StreamingResponse:
+) -> FileResponse:
     """
     **Return the file produced by given job.**
 
@@ -3917,22 +4308,15 @@ async def get_job_file(  # async due to StreamingResponse
     """
     with JobCRUDService() as sce:
         with RightsThrower():
-            file_like, file_name, media_type = sce.get_file_stream(current_user, job_id)
-    headers = {
-        "content-disposition": 'attachment; filename="' + file_name + '"',
-        "content-length": str(file_like.size()),
-        "accept-ranges": "bytes",
-    }
-    status_code = adjust_if_ranged(range_header, file_like, headers)
-    return StreamingResponse(
-        content=file_like,
-        status_code=status_code,
-        headers=headers,
+            file_path, file_name, media_type = sce.get_file(current_user, job_id)
+    return FileResponse(
+        path=file_path,
+        filename=file_name,
         media_type=media_type,
     )
 
 
-@app.delete(
+@app_router.delete(
     "/jobs/{job_id}",
     operation_id="erase_job",
     tags=["jobs"],
@@ -3964,7 +4348,7 @@ def erase_job(
 
 
 # ####################### START OF COMMON FILES
-@app.get(
+@app_router.get(
     "/common_files/",
     operation_id="list_common_files",
     tags=["CommonFiles"],
@@ -3992,7 +4376,53 @@ def list_common_files(
 
 # ######################## END OF COMMON FILES
 # ######################## START OF USERS FILES
-@app.get(
+# Before list_user_files, which would take the path for a sub_path
+@app_router.get(
+    "/user_files/unpack_status/{upload_id}",
+    operation_id="get_unpack_status",
+    tags=["MyFiles"],
+    response_model=UnpackStatusModel,
+)
+def get_unpack_status(
+    response: Response,
+    upload_id: str = Path(
+        ...,
+        description="The TUS upload id, i.e. the last part of the Location returned when the upload was created.",
+        examples=["fd8d989adda14069ba8495a71af1d6b8"],
+    ),
+    current_user: int = Depends(get_current_user),
+) -> UnpackStatusModel:
+    """
+    **Status of the unpacking of an archive uploaded with TUS.** Poll it until state is 'done',
+    or an error is returned. While unpacking, the Retry-After header suggests when to ask again.
+
+    If the upload failed, answers its HTTP error, with why nothing was kept as detail:
+    422 for a refused upload (corrupt or empty archive, limit reached, file type not accepted),
+    507 when the server has not enough disk space, 500 for other server errors.
+    """
+    unpack_status = UnpackStatus.read(upload_id)
+    # Same answer for another user's upload, not to tell it exists
+    if unpack_status is None or unpack_status.get("user_id") != current_user:
+        raise HTTPException(status_code=404, detail="Not found")
+    if unpack_status.get("state") == "error":
+        raise HTTPException(
+            status_code=unpack_status.get("status_code", 422),
+            # The dated log written next to the upload, else the message
+            detail=unpack_status.get("log")
+            or unpack_status.get("message", DETAIL_UNKNOWN_ERROR),
+        )
+    if unpack_status.get("state") == "unpacking":
+        response.headers["Retry-After"] = "2"
+    return UnpackStatusModel(
+        **{
+            a_key: a_val
+            for a_key, a_val in unpack_status.items()
+            if a_key in UnpackStatusModel.model_fields
+        }
+    )
+
+
+@app_router.get(
     "/user_files/{sub_path:path}",
     operation_id="list_user_files",
     tags=["MyFiles"],
@@ -4014,7 +4444,7 @@ def list_user_files(
     return file_list
 
 
-@app.post(
+@app_router.post(
     "/user_files/",
     operation_id="post_user_file",
     tags=["MyFiles"],
@@ -4043,6 +4473,11 @@ async def put_user_file(  # async due to await file store
 
     The returned text will contain a server-side path which is usable for some file-related operations.
 
+    Note: Any archive (zip, tar, tar.gz) will be automatically and recursively extracted.
+    ⚠️ For very big files, this can lead to timeouts and failed extraction ⚠️
+    Using chunks in upload (via TUS protocol, /users_files/upload/*) is a better option in this case,
+    as decompression will continue in background if too long.
+
     *e.g. import.*
     """
     with UserFilesFolderService() as sce:
@@ -4052,7 +4487,7 @@ async def put_user_file(  # async due to await file store
     return file_name
 
 
-@app.post(
+@app_router.post(
     "/user_files/mv/",
     operation_id="move_user_file",
     tags=["MyFiles"],
@@ -4067,7 +4502,7 @@ async def put_user_file(  # async due to await file store
     },
     response_model=str,
 )
-def move_user_file(  # async due to await file move
+def move_user_file(
     source_path: str = Form(
         title="Source Path",
         description="The  path of the file or directory to be moved.",
@@ -4092,7 +4527,7 @@ def move_user_file(  # async due to await file move
     return dest_path
 
 
-@app.post(
+@app_router.post(
     "/user_files/rm/",
     operation_id="remove_user_file",
     tags=["MyFiles"],
@@ -4117,7 +4552,7 @@ def remove_user_file(
     return 1
 
 
-@app.post(
+@app_router.post(
     "/user_files/create/",
     operation_id="create_user_file",
     tags=["MyFiles"],
@@ -4132,7 +4567,7 @@ def remove_user_file(
     },
     response_model=str,
 )
-async def create_user_file(  # async due to await file store
+def create_user_file(
     source_path: str = Form(
         title="Source Path",
         description="The path of the directory to be created.",
@@ -4199,7 +4634,7 @@ Paths:
   /plankton_rw/ftp_plankton/Ecotaxa_Exported_data (from ftpexportarea): OK"""
 
 
-@app.get(
+@app_router.get(
     "/status",
     operation_id="system_status",
     tags=["WIP"],
@@ -4219,7 +4654,7 @@ def system_status(
 # ######################## END OF WIP
 
 
-@app.get("/error", operation_id="system_error", tags=["misc"])
+@app_router.get("/error", operation_id="system_error", tags=["misc"])
 def system_error(_current_user: int = Depends(get_current_user)) -> None:
     """
     **Return a 500 internal error**, on purpose so the stack trace is visible and client
@@ -4229,7 +4664,7 @@ def system_error(_current_user: int = Depends(get_current_user)) -> None:
         assert False
 
 
-@app.get(
+@app_router.get(
     "/noop",
     operation_id="do_nothing",
     tags=["misc"],
@@ -4241,9 +4676,11 @@ def do_nothing(_current_user: int = Depends(get_current_user)):
 
     It's also used for exporting models we need on client side.
     """
+    # The response model is only there for the OpenAPI schema: answer null without validating it
+    return JSONResponse(content=None)
 
 
-@app.get(
+@app_router.get(
     "/constants", operation_id="used_constants", tags=["misc"], response_model=Constants
 )
 def used_constants() -> Constants:
@@ -4256,7 +4693,7 @@ def used_constants() -> Constants:
         return sce.get()
 
 
-@app.get(
+@app_router.get(
     "/ml_models",
     operation_id="query_ml_models",
     tags=["misc"],
@@ -4271,7 +4708,7 @@ def query_ml_models() -> List[MLModel]:
     return [MLModel(name=a_model) for a_model in models]
 
 
-@app.get(
+@app_router.get(
     "/migrated_ids",
     operation_id="get_migrated_ids",
     tags=["misc"],
@@ -4317,13 +4754,13 @@ def get_migrated_ids(
 # ######################## END OF MISC
 
 
-@app.get(
+@app_router.get(
     "/vault/{dir_id}/{img_in_dir}",
     operation_id="get_image",
     tags=["image"],
     include_in_schema=False,
 )
-async def get_image(  # async due to StreamingResponse
+def get_image(
     dir_id: str = Path(
         ...,
         description="Internal, image directory ID, 0-padded if < 1000.",
@@ -4332,19 +4769,18 @@ async def get_image(  # async due to StreamingResponse
     img_in_dir: str = Path(
         ..., description="Internal, image path in directory.", examples=["0075.jpg"]
     ),
-) -> StreamingResponse:
+) -> FileResponse:
     """
     Stream a vault image by its ref.
     """
     with ImageService() as sce:
-        file_like, length, media_type = sce.get_stream(dir_id, img_in_dir)
-    headers = {"content-length": str(length)}
-    return StreamingResponse(file_like, headers=headers, media_type=media_type)
+        file_path, media_type = sce.get_file(dir_id, img_in_dir)
+    return FileResponse(file_path, media_type=media_type)
 
 
 # ######################## END OF MISC
 
-# @app.get("/loadtest", tags=['WIP'], include_in_schema=False)
+# @router.get("/loadtest", tags=['WIP'], include_in_schema=False)
 # def load_test() -> Response:
 #     """
 #         Simulate load with various response time. The Service() gets a session from the DB pool.
@@ -4355,6 +4791,9 @@ async def get_image(  # async due to StreamingResponse
 #     import time
 #     time.sleep(random()/10)
 #     return Response(sce.run(), media_type="text/plain")
+
+app.include_router(app_router)
+app.include_router(app_router, prefix="/api", include_in_schema=False)
 
 
 # Instrument a bit
@@ -4371,7 +4810,18 @@ async def timing_middleware(request: Request, call_next):
         if endpoint and hasattr(endpoint, "__name__")
         else request.url.path
     )
-    logger.info(f"TIMING: Wall: {wall_ms:7.1f}ms | CPU: {cpu_ms:7.1f}ms | {func_name}")
+    user_id = getattr(request.state, "current_user_id", None)
+    user_str = f" | U:{user_id}" if user_id is not None else ""
+    logger.info(
+        "%s %s %d | W:%.1fms C:%.1fms | %s%s",
+        request.method,
+        request.url.path,
+        response.status_code,
+        wall_ms,
+        cpu_ms,
+        func_name,
+        user_str,
+    )
     return response
 
 
@@ -4381,9 +4831,8 @@ app.add_exception_handler(
 
 dump_openapi(app, __file__)
 
-# Can be overwritten for testing
-# Note: in PROD there are 16 workers, statistically the jobs will start very fast
-JOB_INTERVAL = 5
+# Can be overwritten for testing. Looks for what to do at this interval.
+CLEANUP_INTERVAL = 10
 
 
 def register_exception(app: FastAPI):
@@ -4392,11 +4841,30 @@ def register_exception(app: FastAPI):
         request: Request, exc: RequestValidationError
     ):
         exc_str = f"{exc}".replace("\n", " ").replace("   ", " ")
-        # or logger.error(f'{exc}')
-        print(request.url, exc_str, file=sys.stderr)
+        logger.error(
+            "422 %s %s | Validation error: %s",
+            request.method,
+            request.url.path,
+            exc_str,
+        )
         content = {"status_code": 10422, "message": exc_str, "data": None}
         return JSONResponse(
             content=content, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+
+    @app.exception_handler(ServiceUnavailableException)
+    async def service_unavailable_exception_handler(
+        request: Request, exc: ServiceUnavailableException
+    ):
+        logger.error(
+            "503 %s %s | Service unavailable: %s",
+            request.method,
+            request.url.path,
+            exc.message,
+        )
+        return JSONResponse(
+            content={"detail": exc.message},
+            status_code=exc.status_code,
         )
 
 
@@ -4410,19 +4878,40 @@ async def lifespan(app: FastAPI):
     with ConstantsService() as sce:
         sce.config.validate()
 
+    # Unpackings interrupted by a restart left staging folders in users files
+    try:
+        nb_swept = await asyncio.to_thread(sweep_stale_unpacks)
+        if nb_swept:
+            logger.warning("Cleaned up %d interrupted unpacking(s)", nb_swept)
+    except Exception as e:
+        logger.error("Could not clean up interrupted unpackings: %s", e)
+
     # The router for big files needs a valid USERSFILESAREA config
-    app.include_router(create_big_files_router())
+    big_files_router = create_big_files_router()
+    app.include_router(big_files_router)
+    app.include_router(big_files_router, prefix="/api", include_in_schema=False)
 
-    # Clean memory every minute
-    JobScheduler.todo_on_idle = regular_mem_cleanup
-    # Don't run predictions, they are left to a specialized runner
-    JobScheduler.FILTER = [PredictForProject.JOB_TYPE]
-    JobScheduler.launch_at_interval(JOB_INTERVAL)
+    # ResourceCleaner runs on all processes for periodic idle maintenance
+    # (connection pool expiration & memory cleanup).
+    ResourceCleaner.launch_at_interval(CLEANUP_INTERVAL)
 
-    yield
+    if is_dev_mode():
+        background_worker = BackgroundWorker()
+    else:
+        pass  # Rely on worker in an external process
 
-    # Shutdown logic
-    JobScheduler.shutdown()
+    try:
+        yield
+    except Exception as e:
+        logger.error("Error during server operation: %s", str(e), exc_info=True)
+        raise
+    finally:
+        if is_dev_mode():
+            background_worker.shutdown()
+            logger.info("BackgroundWorker shutdown complete")
+        ResourceCleaner.shutdown()
+        logger.info("MaintenanceScheduler shutdown complete")
+        Service.close_connections()
 
 
 app.router.lifespan_context = lifespan
@@ -4438,3 +4927,17 @@ def _split_num_list(ids: str) -> List[int]:
         sep = ","
     num_ids = [int(x) for x in ids.split(sep) if x.isdigit()]
     return num_ids
+
+
+def _refuse_in_both(endpoint: str, param: str, in_query: bool, in_body: bool) -> None:
+    """
+    Some parameters may be sent either in the query string or in the JSON body, the latter for
+    long values which could exceed URL length limits. They must NOT be sent in both places:
+    there would be no obvious winner, and a client doing so most likely has a bug.
+    So refuse the request with a 422 (validation) error, naming the parameter.
+    """
+    if in_query and in_body:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"{endpoint}: '{param}' given both in query string and body, send it in only one place",
+        )

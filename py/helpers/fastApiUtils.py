@@ -13,9 +13,8 @@ import sys
 import time
 import traceback
 from contextlib import AbstractContextManager
-from os import fstat
 from os.path import dirname
-from typing import Any, Optional, Dict, List, Type, Union, BinaryIO, Tuple
+from typing import Any, Optional, Dict, List, Type, Union, Tuple
 
 import orjson
 from fastapi import FastAPI, Depends, HTTPException
@@ -35,6 +34,7 @@ from starlette.responses import Response, JSONResponse
 from starlette.status import HTTP_403_FORBIDDEN, HTTP_204_NO_CONTENT
 
 from helpers.AppConfig import Config
+from helpers.DevMode import is_dev_mode
 from .starlette import status, PlainTextResponse
 
 
@@ -146,9 +146,7 @@ def adapt_openapi_31_to_30(d: dict):  # pragma: no cover
 
 # In a development environment, dump the API definition at each run
 def dump_openapi(app: FastAPI, main_path: str):  # pragma: no cover
-    import sys
-
-    if "uvicorn" not in sys.argv:
+    if not is_dev_mode():
         return  # It's not dev
     import json
     from pathlib import Path
@@ -156,6 +154,12 @@ def dump_openapi(app: FastAPI, main_path: str):  # pragma: no cover
     try:
         openapi = app.openapi()
         openapi["openapi"] = "3.0.2"
+        # Exclude mirrored /api paths
+        openapi["paths"] = {
+            path: spec
+            for path, spec in openapi["paths"].items()
+            if not (path == "/api" or path.startswith("/api/"))
+        }
         adapt_openapi_31_to_30(openapi["components"]["schemas"])
         adapt_openapi_31_to_30(openapi["paths"])
         app.openapi_schema = openapi
@@ -206,8 +210,10 @@ class BearerOrCookieAuth(OAuth2):
         )
 
         if header_scheme.lower() == "bearer":
+            request.state.auth_source = "bearer"
             return header_param
         elif session_cookie is not None:
+            request.state.auth_source = "cookie"
             return session_cookie
         else:
             if self.auto_error:
@@ -224,7 +230,7 @@ mixed_scheme = BearerOrCookieAuth(tokenUrl="/token")
 mixed_scheme_nothrow = BearerOrCookieAuth(tokenUrl="/token", auto_error=False)
 
 
-def _credentials_exception():
+def credentials_exception():
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -233,49 +239,65 @@ def _credentials_exception():
 
 
 MAX_TOKEN_AGE = 2678400  # max token age, 31 days
+FLASK_SALT = b"cookie-session"  # Hardcoded in Flask
+ACCESS_SALT = b"ecotaxa-api-access"  # Short-lived access tokens, issued by /token
 
-_serializer = None
+_serializers: Dict[bytes, URLSafeTimedSerializer] = {}
 
 
-def build_serializer() -> URLSafeTimedSerializer:
-    global _serializer
-    if not _serializer:
-        secret_key = Config().secret_key()
-        # Hardcoded in Flask
-        salt = b"cookie-session"
-        _serializer = URLSafeTimedSerializer(
-            secret_key=secret_key,
+def build_serializer(salt: bytes = FLASK_SALT) -> URLSafeTimedSerializer:
+    if salt not in _serializers:
+        _serializers[salt] = URLSafeTimedSerializer(
+            secret_key=Config().secret_key(),
             salt=salt,
             signer=TimestampSigner,
             signer_kwargs={"key_derivation": "hmac"},
         )
-    return _serializer
+    return _serializers[salt]
 
 
-def _get_current_user(token) -> int:  # pragma: no cover
+def issue_access_token(user_id: int) -> str:
+    return build_serializer(ACCESS_SALT).dumps({"user_id": user_id})
+
+
+def _user_id_from(payload: Dict, keys: Tuple[str, ...]) -> int:
+    for poss_key in keys:
+        if poss_key in payload:
+            try:
+                return int(payload[poss_key])
+            except ValueError:
+                break
+    raise credentials_exception()
+
+
+def _get_current_user(token, source: Optional[str] = None) -> int:  # pragma: no cover
     """
     Extract current user from auth string, anything going wrong means security exception.
+    Access tokens are tried first, then legacy (/login or Flask session) ones.
     Not reasonable to test automatically, so excluded from code coverage measurement.
     """
     try:
-        payload = build_serializer().loads(token, max_age=MAX_TOKEN_AGE)
-        try:
-            for poss_key in ("_user_id", "user_id"):  # recent Flask sets _user_id
-                if poss_key in payload:
-                    ret: int = int(payload[poss_key])
-                    break
-            else:
-                raise _credentials_exception()
-        except ValueError:
-            raise _credentials_exception()
+        payload = build_serializer(ACCESS_SALT).loads(
+            token, max_age=Config().get_access_token_ttl()
+        )
+        ret = _user_id_from(payload, ("user_id",))
     except (SignatureExpired, BadSignature):
-        raise _credentials_exception()
+        # recent Flask sets _user_id, legacy /login sets user_id
+        keys: Tuple[str, ...] = ("_user_id", "user_id")
+        if not Config().get_legacy_tokens_on() and source != "cookie":
+            keys = ("_user_id",)
+        try:
+            payload = build_serializer().loads(token, max_age=MAX_TOKEN_AGE)
+        except (SignatureExpired, BadSignature):
+            raise credentials_exception()
+        ret = _user_id_from(payload, keys)
     if ret < 0:
-        raise _credentials_exception()
+        raise credentials_exception()
     return ret
 
 
 async def get_optional_current_user(
+    request: Request,
     token: str = Depends(mixed_scheme_nothrow),
 ) -> Optional[int]:  # pragma: no cover
     """
@@ -284,16 +306,20 @@ async def get_optional_current_user(
     if token is None:
         return None
     try:
-        return _get_current_user(token)
+        user_id = _get_current_user(token, getattr(request.state, "auth_source", None))
+        request.state.current_user_id = user_id
+        return user_id
     except HTTPException:
         return None
 
 
-async def get_current_user(token: str = Depends(mixed_scheme)) -> int:
+async def get_current_user(request: Request, token: str = Depends(mixed_scheme)) -> int:
     """
     Just relay the call to the private def above.
     """
-    return _get_current_user(token)
+    user_id = _get_current_user(token, getattr(request.state, "auth_source", None))
+    request.state.current_user_id = user_id
+    return user_id
 
 
 def _forbidden_exception():
@@ -418,69 +444,6 @@ class MyORJSONResponse(JSONResponse):
             return bytes()
 
 
-def _get_range_header(range_header: str, file_size: int) -> Tuple[int, int]:
-    def _invalid_range():
-        return HTTPException(
-            status.HTTP_416_RANGE_NOT_SATISFIABLE,
-            detail=f"Invalid/unsupported request range (Range:{range_header!r})",
-        )
-
-    try:
-        h = range_header.replace("bytes=", "").split("-", 1)
-        start = int(h[0]) if h[0] != "" else 0
-        end = (
-            int(h[1]) if h[1] != "" else file_size
-        )  # We don't accept multiple ranges, this would raise in case
-        if end != file_size:
-            # We don't do chunked response, so it's 'all until the end' or nothing
-            int("foo")
-    except ValueError:
-        raise _invalid_range()
-
-    if start > end or start < 0 or end > file_size:
-        raise _invalid_range()
-    return start, end - 1 if end == file_size else end
-
-
-CHUNK_SIZE = 64 * 1024
-
-
-class AutoCloseBinaryIO(object):
-    """
-    An IO object which closes its underlying file pointer when going out of scope.
-    """
-
-    def __init__(self, path: str):
-        self.fd: BinaryIO = open(path, "rb")
-
-    def size(self) -> int:
-        return fstat(self.fd.fileno()).st_size
-
-    def seek(self, offset: int):
-        return self.fd.seek(offset)
-
-    def read(self, size: int = -1) -> bytes:
-        if self.fd is None:
-            return b""
-        return self.fd.read(size)
-
-    def __iter__(self):  # Comply with StreamingResponse interface
-        return self
-
-    def __next__(self):  # Comply with StreamingResponse interface
-        chunk = self.read(CHUNK_SIZE)
-        if not chunk:
-            if self.fd is not None:
-                self.fd.close()
-                self.fd = None
-            raise StopIteration()
-        return chunk
-
-    def __del__(self):
-        if hasattr(self, "fd") and self.fd is not None:
-            self.fd.close()
-
-
 last_mem_cleanup = time.time()
 
 
@@ -499,26 +462,19 @@ def regular_mem_cleanup():
         last_mem_cleanup = now
 
 
+_libc: Optional[ctypes.CDLL]
+try:
+    _libc = ctypes.CDLL("libc.so.6")
+    _libc.malloc_trim.argtypes = [ctypes.c_size_t]
+    _libc.malloc_trim.restype = ctypes.c_int
+except OSError:
+    _libc = None
+
+
 def _trim_memory() -> int:
-    libc = ctypes.CDLL("libc.so.6")
-    return libc.malloc_trim(0)
-
-
-def adjust_if_ranged(
-    range_hdr: Optional[str],
-    content: AutoCloseBinaryIO,
-    headers: dict,
-) -> int:
-    status_code = status.HTTP_200_OK
-    if range_hdr is not None:
-        file_size = content.size()
-        start, end = _get_range_header(range_hdr, file_size)
-        left_size = end - start + 1
-        headers["content-length"] = str(left_size)
-        headers["content-range"] = f"bytes {start}-{end}/{file_size}"
-        content.seek(start)
-        status_code = status.HTTP_206_PARTIAL_CONTENT
-    return status_code
+    if _libc is not None:
+        return _libc.malloc_trim(0)
+    return 0
 
 
 class SuppressNoResponseReturnedMiddleware(BaseHTTPMiddleware):

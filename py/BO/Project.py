@@ -20,6 +20,7 @@ from typing import (
     TYPE_CHECKING,
 )
 
+from API_models.filters import ProjectFiltersDict
 from BO.Classification import ClassifIDListT
 from BO.Collection import MinimalCollectionBO
 from BO.DataLicense import AccessLevelEnum
@@ -29,7 +30,8 @@ from BO.Mappings import (
     ProjectMapping,
     ProjectSetMapping,
 )
-from BO.Prediction import DeepFeatures
+from BO.ObjectSet import DescribedObjectBOSet
+from BO.Prediction import DeepFeatures, PredictionCause
 from BO.ProjectPrivilege import ProjectPrivilegeBO
 from BO.ProjectVars import ProjectVar
 from BO.SpaceTime import USED_FIELDS_FOR_SUNPOS, compute_sun_position
@@ -43,6 +45,7 @@ from BO.User import (
 )
 from DB.Acquisition import Acquisition
 from DB.Collection import CollectionProject, Collection
+from DB.Image import Image
 from DB.Object import (
     VALIDATED_CLASSIF_QUAL,
     PREDICTED_CLASSIF_QUAL,
@@ -63,9 +66,9 @@ from DB.Project import (
 from DB.ProjectPrivilege import ProjectPrivilege
 from DB.ProjectVariables import KNOWN_PROJECT_VARS
 from DB.Sample import Sample
-from DB.User import Role, User, UserStatus
+from DB.User import Role, User, UserStatus, Organization
 from DB.User import UserIDT, UserIDListT
-from DB.helpers import Session, Result
+from DB.helpers import Session, Result, SQL
 from DB.helpers.Bean import Bean
 from DB.helpers.Core import select
 from DB.helpers.Direct import text
@@ -84,6 +87,7 @@ from DB.helpers.ORM import (
     Integer,
     values,
 )
+from DB.helpers.SQL import SelectClause
 from helpers.DynamicLogs import get_logger
 from helpers.FieldListType import FieldListType
 from helpers.Timer import CodeTimer
@@ -93,6 +97,11 @@ if TYPE_CHECKING:
     from API_models.crud import ProjectReq
 
 logger = get_logger(__name__)
+
+# Project & collection titles: no TAB anywhere, no leading/trailing space.
+# Shared with clients via /constants, usable as-is as an HTML input pattern.
+TITLE_REGEXP = r"^(?:[^\t ](?:[^\t]*[^\t ])?)?$"
+TITLE_REGEXP_DESCRIPTION = "No tab, no leading or trailing space."
 
 ChangeTypeT = Dict[int, Dict[str, int]]
 
@@ -146,17 +155,6 @@ class ProjectUserStats:
     activities: UserActivityListT
 
 
-@dataclass()
-class ProjectColumns:
-    """
-    Column value for specific columns.
-    """
-
-    projid: ProjectIDT
-    columns: List[str]
-    values: List[str]
-
-
 class FieldsList(object):
     @staticmethod
     def required() -> List[str]:
@@ -188,10 +186,19 @@ class FieldsList(object):
         return ["objcount", "pctvalidated", "pctclassified"]
 
     @staticmethod
+    def public() -> List[str]:
+        # The only fields returned to anonymous calls
+        public: List[str] = (
+            FieldsList.required() + FieldsList.instrument() + FieldsList.counts()
+        )
+        return public
+
+    @staticmethod
     def project() -> List[str]:
         return [
             "status",
             "cnn_network_id",
+            "cnn_image_position",
             "formulae",
             "rf_models_used",
             "classifsettings",
@@ -252,6 +259,7 @@ class FieldsList(object):
                 "comments",
                 "rf_models_used",
                 "cnn_network_id",
+                "cnn_image_position",
                 "formulae",
                 "highest_right",
             ]
@@ -266,6 +274,15 @@ class FieldsList(object):
         projectbovars = [v for v in list(ProjectBO.__slots__) if v[0:1] != "_"]
         return dict({"project": projectvars, "projectbo": projectbovars})
 
+
+# DB column needed to compute each derived (enriched) field
+DERIVED_FIELDS_COLUMNS: Dict[str, str] = {
+    "obj_free_cols": "mappingobj",
+    "sample_free_cols": "mappingsample",
+    "acquisition_free_cols": "mappingacq",
+    "process_free_cols": "mappingprocess",
+    "init_classif_list": "initclassiflist",
+}
 
 key_rights: Dict[str, str] = {
     "managers": ProjectPrivilegeBO.MANAGE,
@@ -376,13 +393,12 @@ class ProjectBO(object):
                 continue
             if a_priv.user.status != UserStatus.active.value:
                 continue
-            org = a_priv.user.organization
             priv_user = ContactUserBO(
                 id=a_priv.user.id,
                 name=a_priv.user.name,
                 email=a_priv.user.email,
                 orcid=a_priv.user.orcid,
-                organisation=org.name,
+                organisation=a_priv.user.organisation,
             )
             if privname in fields:
                 by_right_fct[privname].append(priv_user)
@@ -457,14 +473,6 @@ class ProjectBO(object):
             return []
         return [int(cl_id) for cl_id in init_list.split(",")]
 
-    def public_enrich(self, listfields: List[str]) -> "ProjectBO":
-        """
-        Enrichment with fields we can expose to public unauthenticated calls.
-        """
-        if "instrument_url" in listfields:
-            self.instrument_url = self._project.instrument.bodc_url
-        return self
-
     @property
     def formulae(self) -> Optional[str]:
         """Serve the jsonb-stored formulae as a JSON string, for API back-compat."""
@@ -482,50 +490,9 @@ class ProjectBO(object):
 
     def enrich(self) -> "ProjectBO":
         """
-        Add DB fields and relations as (hopefully more) meaningful attributes
+        Add all derived fields (mappings, classification list, members, instrument), same logic as ProjectBOSet
         """
-        # Decode mappings to avoid exposing internal field
-        mappings = ProjectMapping().load_from_project(self._project)
-        self.obj_free_cols = mappings.object_mappings.tsv_cols_to_real
-        self.sample_free_cols = mappings.sample_mappings.tsv_cols_to_real
-        self.acquisition_free_cols = mappings.acquisition_mappings.tsv_cols_to_real
-        self.process_free_cols = mappings.process_mappings.tsv_cols_to_real
-        # Decode text list into numerical
-        db_list = self._project.initclassiflist
-        db_list = db_list if db_list else ""
-        self.init_classif_list = [int(x) for x in db_list.split(",") if x.isdigit()]
-
-        # Dispatch members by right
-        by_right_fct = {
-            ProjectPrivilegeBO.MANAGE: self.managers,
-            ProjectPrivilegeBO.ANNOTATE: self.annotators,
-            ProjectPrivilegeBO.VIEW: self.viewers,
-        }
-        a_priv: ProjectPrivilege
-        # noinspection PyTypeChecker
-        for (
-            a_priv
-        ) in self._project.privs_for_members:  # Use ORM to navigate in relationship
-            # priv_user= a_priv.user
-            org = a_priv.user.organization
-            priv_user = ContactUserBO(
-                id=a_priv.user.id,
-                name=a_priv.user.name,
-                email=a_priv.user.email,
-                orcid=a_priv.user.orcid,
-                organisation=org.name,
-            )
-
-            if priv_user is None:  # TODO: There is a line with NULL somewhere in DB
-                continue
-            if a_priv.user.status != UserStatus.active.value:
-                continue
-            assert a_priv.privilege is not None
-            by_right_fct[a_priv.privilege].append(priv_user)
-            if "C" == a_priv.extra:
-                self.contact = priv_user
-        self.instrument_url = self._project.instrument.bodc_url
-        return self
+        return self.base_enrich(FieldsList.all(), self._project)
 
     def update(
         self,
@@ -544,16 +511,25 @@ class ProjectBO(object):
         viewers: List[Any],
         access: Optional[str],
         formulae: Optional[str],
+        user_id: UserIDT,
+        cnn_image_position: Optional[int] = None,
     ):
         assert contact is not None, "A valid Contact is needed."
         proj_id = self._project.projid
         # strip title
         title = title.strip()
         assert instrument is not None, "Project update: A valid Instrument is needed."
+        if (
+            cnn_image_position is not None
+            and cnn_image_position != self._project.cnn_image_position
+        ):
+            self.validate_cnn_image_position(session, cnn_image_position)
         # Field reflexes
-        if cnn_network_id != self._project.cnn_network_id:
-            # Delete CNN features, which depend on the CNN network
-            DeepFeatures.delete_all(session, proj_id)
+        cnn_changed = False
+        if cnn_network_id != self._project.cnn_network_id or (
+            cnn_image_position or 1
+        ) != (self._project.cnn_image_position or 1):
+            cnn_changed = True
         # Fields update
         self._project.instrument_id = instrument
         self._project.title = title
@@ -562,6 +538,7 @@ class ProjectBO(object):
         self._project.classiffieldlist = classiffieldlist
         self._project.popoverfieldlist = popoverfieldlist
         self._project.cnn_network_id = cnn_network_id
+        self._project.cnn_image_position = cnn_image_position
         self._project.comments = comments
         self._project.access = access if access is not None else AccessLevelEnum.OPEN
         self._project.formulae = json.loads(formulae) if formulae is not None else None
@@ -601,6 +578,10 @@ class ProjectBO(object):
         assert (
             contact_used
         ), "Could not set Contact, the designated user is not in Managers list."
+        if cnn_changed:
+            DeepFeatures.enqueue_prediction_to_generate(
+                session, proj_id, user_id, cause=PredictionCause.CNN_SETUP_CHANGED
+            )
         session.commit()
 
     def patch(
@@ -608,12 +589,14 @@ class ProjectBO(object):
         session: Session,
         projectreq: "ProjectReq",
         modelfields: List[str],
+        user_id: UserIDT,
     ) -> None:
         """
         Apply a partial update: only `modelfields` (the fields the client actually
         sent) are read off `projectreq` and applied to the wrapped project.
         """
         projid = self._project.projid
+        cnn_changed = False
         for modelfield in modelfields:
             if modelfield == "instrument":
                 assert (
@@ -627,9 +610,24 @@ class ProjectBO(object):
                 self._project.title = projectreq.title.strip()
             elif modelfield == "cnn_network_id":
                 if projectreq.cnn_network_id != self._project.cnn_network_id:
-                    # Delete CNN features, which depend on the CNN network
-                    DeepFeatures.delete_all(session, projid)
+                    cnn_changed = True
                 self._project.cnn_network_id = projectreq.cnn_network_id
+            elif modelfield == "cnn_image_position":
+                if (
+                    projectreq.cnn_image_position is not None
+                    and projectreq.cnn_image_position
+                    != self._project.cnn_image_position
+                ):
+                    self.validate_cnn_image_position(
+                        session, projectreq.cnn_image_position
+                    )
+                if (projectreq.cnn_image_position or 1) != (
+                    self._project.cnn_image_position or 1
+                ):
+                    cnn_changed = True
+                self._project.cnn_image_position = projectreq.cnn_image_position
+            elif modelfield == "access":
+                self._project.access = projectreq.access
             elif modelfield == "formulae":
                 formulae = projectreq.formulae
                 self._project.formulae = (
@@ -680,43 +678,74 @@ class ProjectBO(object):
                                     "Contact is not a manager. Contact not updated."
                                 )
                         session.add(projectpriv)
+        if cnn_changed:
+            DeepFeatures.enqueue_prediction_to_generate(
+                session, projid, user_id, cause=PredictionCause.CNN_SETUP_CHANGED
+            )
         session.commit()
+
+    def validate_cnn_image_position(
+        self, session: Session, cnn_image_position: int
+    ) -> None:
+        """
+        Ensure every object in the project has at least `cnn_image_position` images.
+        """
+        proj_id = self._project.projid
+        non_compliant_subq = (
+            select(ObjectHeader.objid)
+            .join(Acquisition, Acquisition.acquisid == ObjectHeader.acquisid)
+            .join(Sample, Sample.sampleid == Acquisition.acq_sample_id)
+            .outerjoin(Image, Image.objid == ObjectHeader.objid)
+            .where(
+                ObjectHeader.objid.op("<@")(func.obj_in_prj(proj_id)),
+                Acquisition.acquisid.op("<@")(func.acq_in_prj(proj_id)),
+                Sample.projid == proj_id,
+            )
+            .group_by(ObjectHeader.objid)
+            .having(func.count(Image.imgid) < cnn_image_position)
+            .subquery()
+        )
+        non_compliant_count = session.execute(
+            select(func.count()).select_from(non_compliant_subq)
+        ).scalar_one()
+        assert non_compliant_count == 0, (
+            f"Cannot set cnn_image_position to {cnn_image_position}: "
+            f"{non_compliant_count} object(s) have fewer than {cnn_image_position} image(s)."
+        )
 
     def get_all_num_columns_values(self, session: Session):
         """
         Get all numerical free fields values for all objects in a project.
         """
-        from DB.helpers.ORM import MetaData
-
-        metadata = MetaData()
-        # TODO: Cache in a member
         mappings = ProjectMapping().load_from_project(self._project)
-        num_fields_cols = set(
-            [
-                col
-                for col in mappings.object_mappings.tsv_cols_to_real.values()
-                if col[0] == "n"
-            ]
-        )
+        num_fields_cols = {
+            col
+            for col in mappings.object_mappings.tsv_cols_to_real.values()
+            if col[0] == "n"
+        }
         obj_fields_tbl = minimal_table_of(
-            metadata, ObjectFields, num_fields_cols, exact_floats=True
+            ObjectFields, num_fields_cols, exact_floats=True
         )
-        qry = session.query(Project)
         qry = (
-            qry.join(Project.all_samples)
+            select(Acquisition.acquisid, Acquisition.orig_id, obj_fields_tbl)
+            .select_from(Project)
+            .join(Project.all_samples)
             .join(Sample.all_acquisitions)
             .join(Acquisition.all_objects)
+            .join(obj_fields_tbl, ObjectHeader.objid == obj_fields_tbl.c.objfid)
+            .where(Project.projid == self._project.projid)
+            .order_by(Acquisition.acquisid)
         )
-        qry = qry.join(obj_fields_tbl, ObjectHeader.objid == obj_fields_tbl.c.objfid)
-        qry = qry.filter(Project.projid == self._project.projid)
-        qry = qry.order_by(Acquisition.acquisid)
-        qry = qry.with_entities(
-            Acquisition.acquisid, Acquisition.orig_id, obj_fields_tbl
-        )
-        return qry.all()
+        return session.execute(qry).all()
 
     @staticmethod
     def update_taxo_stats(session: Session, projid: int):
+        sql = text(
+            f"""
+        SELECT 1 FROM projects WHERE projid = :prjid FOR NO KEY UPDATE;
+         """
+        )  # Prevent simultaneous updates from e.g. jobs without blocking child FK checks
+        session.execute(sql, {"prjid": projid})
         sql = text(f"""
         DELETE FROM projects_taxo_stat pts
          WHERE pts.projid = :prjid;
@@ -762,25 +791,75 @@ class ProjectBO(object):
 
     @staticmethod
     def read_taxo_stats(
-        session: Session, prj_ids: ProjectIDListT, taxa_ids: Union[str, ClassifIDListT]
+        session: Session,
+        prj_ids: ProjectIDListT,
+        taxa_ids: Union[str, ClassifIDListT],
+        filters: Optional[ProjectFiltersDict] = None,
+        current_user_id: Optional[UserIDT] = None,
     ) -> List[ProjectTaxoStats]:
-        sql = """
-        SELECT pts.projid, ARRAY_AGG(pts.id) as used_taxa,
-               SUM(CASE WHEN pts.id = -1 THEN pts.nbr ELSE 0 END) as nb_unclassified,
-               SUM(pts.nbr_v) as nb_validated, SUM(pts.nbr_d) as nb_dubious, SUM(pts.nbr_p) as nb_predicted
-          FROM projects_taxo_stat pts
-         WHERE pts.projid = ANY(:ids)"""
-        params: Dict[str, Any] = {"ids": prj_ids}
-        if len(taxa_ids) > 0:
-            if taxa_ids == "all":
-                pass
-            else:
-                sql += " AND pts.id = ANY(:tids)"
-                params["tids"] = taxa_ids
-        sql += """
-        GROUP BY pts.projid"""
-        if len(taxa_ids) > 0:
-            sql += ", pts.id"
+        if len(prj_ids) == 0:
+            return []
+        has_filters = filters is not None and any(filters.values())
+        if not has_filters:
+            sql = """
+            SELECT pts.projid, ARRAY_AGG(pts.id) as used_taxa,
+                   SUM(CASE WHEN pts.id = -1 THEN pts.nbr ELSE 0 END) as nb_unclassified,
+                   SUM(pts.nbr_v) as nb_validated, SUM(pts.nbr_d) as nb_dubious, SUM(pts.nbr_p) as nb_predicted
+              FROM projects_taxo_stat pts
+             WHERE pts.projid = ANY(:ids)"""
+            params: Dict[str, Any] = {"ids": prj_ids}
+            if len(taxa_ids) > 0:
+                if taxa_ids == "all":
+                    pass
+                else:
+                    sql += " AND pts.id = ANY(:tids)"
+                    params["tids"] = taxa_ids
+            sql += """
+            GROUP BY pts.projid"""
+            if len(taxa_ids) > 0:
+                sql += ", pts.id"
+        else:
+            assert filters is not None
+            object_set = DescribedObjectBOSet(
+                session, prj_ids, current_user_id, filters
+            )
+            select_clause = SelectClause()
+            select_clause.add_expr("sam.projid", "projid")
+            select_clause.add_expr(
+                "ARRAY_AGG(DISTINCT COALESCE(obh.classif_id, -1))", "used_taxa"
+            )
+            select_clause.add_expr(
+                "COUNT(*) FILTER (WHERE COALESCE(obh.classif_id, -1) = -1)",
+                "nb_unclassified",
+            )
+            select_clause.add_expr(
+                f"COUNT(*) FILTER (WHERE obh.classif_qual = '{VALIDATED_CLASSIF_QUAL}')",
+                "nb_validated",
+            )
+            select_clause.add_expr(
+                f"COUNT(*) FILTER (WHERE obh.classif_qual = '{DUBIOUS_CLASSIF_QUAL}')",
+                "nb_dubious",
+            )
+            select_clause.add_expr(
+                f"COUNT(*) FILTER (WHERE obh.classif_qual = '{PREDICTED_CLASSIF_QUAL}')",
+                "nb_predicted",
+            )
+            from_, where, sql_params = object_set.get_sql(select_clause)
+            params = dict(sql_params)
+            if len(taxa_ids) > 0 and taxa_ids != "all":
+                where.chain("COALESCE(obh.classif_id, -1) = ANY(:tids)").add_param(
+                    "tids", taxa_ids
+                )
+                params.update(where.params)
+            sql = (
+                select_clause.get_sql()
+                + " FROM "
+                + from_.get_sql()
+                + where.get_sql()
+                + " GROUP BY sam.projid"
+            )
+            if len(taxa_ids) > 0:
+                sql += ", COALESCE(obh.classif_id, -1)"
         res: Result = session.execute(text(sql), params)
         with CodeTimer("stats for %d projects:" % len(prj_ids), logger):
             ret = [ProjectTaxoStats(**rec) for rec in res.mappings()]
@@ -991,9 +1070,15 @@ class ProjectBO(object):
             sql_params["window_size"] = window_size
 
         with CodeTimer("Projects.projects_for_user query (ids):", logger):
-            res: Result = session.execute(text(sql), sql_params)
+            res: Result = session.execute(
+                text(sql).execution_options(
+                    stream_results=True,
+                    max_row_buffer=SQL.DB_CHUNK_SIZE * 40,  # 1 column
+                ),
+                sql_params,
+            )
             # single-element tuple :( DBAPI
-            ret = [an_id for an_id, in res.fetchall()]
+            ret = [an_id for an_id, in res]
         return ret
 
     @staticmethod
@@ -1213,6 +1298,7 @@ class ProjectBO(object):
             Sample,
             and_(Sample.sampleid == Acquisition.acq_sample_id, Sample.projid == prj_id),
         )
+        qry = qry.yield_per(SQL.DB_CHUNK_SIZE * 40)  # 1 column
         return [an_id for an_id, in qry]
 
     @classmethod
@@ -1224,11 +1310,19 @@ class ProjectBO(object):
         Instead, apply deltas because in this context we know them.
         TODO: All SQL to SQLAlchemy form
         """
-        needed_ids = list(collated_changes.keys())
+        needed_ids = sorted(collated_changes.keys())
+        # Lock project first (same order as update_taxo_stats) to prevent deadlocks
+        # and serialize with full stats recomputations
+        prj_sql = """SELECT 1
+                       FROM projects
+                      WHERE projid = :prjid
+                     FOR NO KEY UPDATE"""
+        session.execute(text(prj_sql), {"prjid": prj_id})
         # Lock taxo lines to prevent re-entering, during validation it's often a handful of them.
         pts_sql = """SELECT id
                        FROM taxonomy
                       WHERE id = ANY(:ids)
+                      ORDER BY id
                      FOR NO KEY UPDATE
         """
         session.execute(text(pts_sql), {"ids": needed_ids})
@@ -1237,9 +1331,10 @@ class ProjectBO(object):
                        FROM projects_taxo_stat
                       WHERE projid = :prj
                         AND id = ANY(:ids)
+                      ORDER BY id
                      FOR NO KEY UPDATE"""
         res = session.execute(text(pts_sql), {"prj": prj_id, "ids": needed_ids})
-        ids_in_db = {classif_id: nbr for (classif_id, nbr) in res.fetchall()}
+        ids_in_db = {classif_id: nbr for (classif_id, nbr) in res}
         ids_not_in_db = set(needed_ids).difference(ids_in_db.keys())
         if len(ids_not_in_db) > 0:
             # Insert rows for missing IDs
@@ -1307,6 +1402,7 @@ class ProjectBO(object):
             Sample,
             and_(Sample.sampleid == Acquisition.acq_sample_id, Sample.projid == prj_id),
         )
+        # qry = qry.yield_per(SQL.DB_CHUNK_SIZE) # Cannot use cursor and commit every chunk
         ret = 0
         cache: Dict[typing.Tuple[Any], str] = {}
         for a_line in qry:
@@ -1395,8 +1491,8 @@ class ProjectBOSet(object):
             allattributes.extend(value)
         wanted_fields = ProjectBO.build_attr(listfields, allattributes)
         if public:
-            # Anonymous access only ever gets instrument-related computed fields
-            wanted_fields = list(set(wanted_fields) & set(FieldsList.instrument()))
+            # Anonymous access: restrict (intersection) to the public fields, never members
+            wanted_fields = list(set(wanted_fields) & set(FieldsList.public()))
         needs_privileges = bool(set(wanted_fields) & set(FieldsList.privileges()))
         needs_instrument = bool(set(wanted_fields) & set(FieldsList.instrument()))
         # keep only project DB object
@@ -1404,6 +1500,10 @@ class ProjectBOSet(object):
         if "instrument" in projectfields:
             projectfields.remove("instrument")
             projectfields.extend(["instrument_id"])
+        # derived fields computed from DB columns of other names, which load_only would defer
+        for fld in wanted_fields:
+            if fld in DERIVED_FIELDS_COLUMNS:
+                projectfields.append(DERIVED_FIELDS_COLUMNS[fld])
         selectfields = [getattr(Project, fld) for fld in projectfields]
         options = []
         if selectfields:
@@ -1426,6 +1526,8 @@ class ProjectBOSet(object):
                     User.orcid,
                     User.organization_id,
                 )
+                .joinedload(User.organization)
+                .load_only(Organization.name)
             )
         if needs_instrument:
             options.append(joinedload(Project.instrument))
@@ -1471,7 +1573,8 @@ class CollectionProjectBOSet(ProjectBOSet):
         session: Session,
         prj_ids: ProjectIDListT,
         public: bool = False,
-        fields: Optional[str] = FieldListType.default,
+        # *all: aggregation reads classif, cnn network and mapping columns, not in *default
+        fields: Optional[str] = FieldListType.all,
     ):
         super().__init__(session=session, prj_ids=prj_ids, public=public, fields=fields)
 
@@ -1480,7 +1583,8 @@ class CollectionProjectBOSet(ProjectBOSet):
         return list of projects id validating the restricted_access.
         """
         noaccesses: ProjectIDListT = []
-        restricted_access = max(
+        # "0" PRIVATE < "1" PUBLIC < "2" OPEN, so the most restricted is the min
+        restricted_access = min(
             [cast(AccessLevelEnum, project.access) for project in self.projects]
         )
         for project in self.projects:

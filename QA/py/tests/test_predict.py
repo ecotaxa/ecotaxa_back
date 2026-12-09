@@ -267,3 +267,96 @@ def test_predict_viewer_privilege_denied(fastapi):
     }
     rsp = fastapi.post(OBJECT_SET_PREDICT_URL, headers=USER_AUTH, json=payload)
     assert rsp.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_predict_feature_extraction_only_deser():
+    """
+    A PredictionReq with use_scn=True, features=[], and categories=[0] (non-existent category)
+    is valid for CNN feature-extraction-only jobs without modifying PredictionReq's interface.
+    """
+    import pytest
+    from pydantic import ValidationError
+    from API_models.prediction import PredictionReq
+    from API_operations.Prediction import PredictForProject
+
+    req = PredictionReq(
+        project_id=1,
+        source_project_ids=[1],
+        features=[],
+        categories=[0],
+        use_scn=True,
+        pre_mapping={},
+    )
+    args = {"req": req.model_dump(), "filters": {}}
+    PredictForProject.deser_args(args)
+    assert isinstance(args["req"], PredictionReq)
+    assert args["req"].use_scn is True
+    assert args["req"].categories == [0]
+
+    with pytest.raises(ValidationError):
+        PredictionReq(
+            project_id=1,
+            source_project_ids=[1],
+            features=[],
+            categories=[],
+            use_scn=True,
+            pre_mapping={},
+        )
+
+
+def test_fail_stuck_prediction_jobs(database):
+    """
+    fail_stuck_prediction_jobs should mark Prediction jobs whose updated_on is older than
+    STUCK_PREDICTION_TIMEOUT as Error, while leaving recently updated ones Running,
+    using the DB server timezone rather than assuming updated_on is UTC.
+    """
+    from datetime import timedelta
+    from API_operations.Prediction import PredictForProject
+    from API_operations.helpers.Service import Service
+    from BG_operations.JobsManager import JobsManager, STUCK_PREDICTION_TIMEOUT
+    from DB.Job import Job, DBJobStateEnum
+    from DB.helpers.Postgres import db_server_now
+
+    stuck_id = None
+    recent_id = None
+    try:
+        with Service() as sce:
+            now = db_server_now(sce.session)
+            stuck_job = Job(
+                owner_id=ADMIN_USER_ID,
+                type=PredictForProject.JOB_TYPE,
+                state=DBJobStateEnum.Running,
+                creation_date=now - STUCK_PREDICTION_TIMEOUT - timedelta(minutes=5),
+                updated_on=now - STUCK_PREDICTION_TIMEOUT - timedelta(minutes=1),
+            )
+            recent_job = Job(
+                owner_id=ADMIN_USER_ID,
+                type=PredictForProject.JOB_TYPE,
+                state=DBJobStateEnum.Running,
+                creation_date=now - timedelta(minutes=5),
+                updated_on=now - timedelta(minutes=2),
+            )
+            sce.session.add_all([stuck_job, recent_job])
+            sce.session.commit()
+            stuck_id = stuck_job.id
+            recent_id = recent_job.id
+
+        with JobsManager() as mgr:
+            mgr.fail_stuck_prediction_jobs()
+
+        with Service() as sce:
+            stuck_after = sce.session.get(Job, stuck_id)
+            recent_after = sce.session.get(Job, recent_id)
+            assert stuck_after is not None
+            assert stuck_after.state == DBJobStateEnum.Error
+            assert stuck_after.progress_msg == "Prediction job stuck (no update)"
+            assert recent_after is not None
+            assert recent_after.state == DBJobStateEnum.Running
+    finally:
+        with Service() as sce:
+            for jid in (stuck_id, recent_id):
+                if jid is not None:
+                    job = sce.session.get(Job, jid)
+                    if job is not None:
+                        sce.session.delete(job)
+            sce.session.commit()

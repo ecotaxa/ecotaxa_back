@@ -7,7 +7,8 @@ from typing import Optional, List, Any, Tuple
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute
 
 from API_models.crud import (
@@ -16,6 +17,7 @@ from API_models.crud import (
     ResetPasswordReq,
     UserActivateReq,
 )
+from API_operations.Tokens import RefreshTokenService
 from BO.Classification import ClassifIDListT
 from BO.Preferences import Preferences
 from BO.Rights import RightsBO, NOT_AUTHORIZED, NOT_FOUND
@@ -33,11 +35,13 @@ from DB.User import (
     User,
     UserIDListT,
     UserIDT,
+    UserOIDC,
     UserRole,
     UserStatus,
     UserType,
 )
 from helpers import DateTime
+from helpers.AppConfig import Config
 from helpers.DynamicLogs import get_logger
 from helpers.httpexception import (
     DETAIL_VALIDATION_NOT_ACTIVE,
@@ -50,8 +54,15 @@ from helpers.httpexception import (
     DETAIL_EMAIL_OWNED_BY_OTHER,
     DETAIL_NOTHING_DONE,
     DETAIL_NOT_FOUND,
+    DETAIL_OPENID_AMBIGUOUS_EMAIL,
+    DETAIL_OPENID_IDENTITY_CONFLICT,
+    DETAIL_OPENID_LINK_REQUIRED,
+    DETAIL_OPENID_ACCOUNT_INACTIVE,
+    DETAIL_OPENID_ACCOUNT_PENDING,
+    DETAIL_OPENID_ACCOUNT_BLOCKED,
+    DETAIL_OPENID_ACCOUNT_NOT_ACTIVE,
 )
-from helpers.login import LoginService
+from helpers.login import PasswordHasher
 from helpers.pydantic import BaseModel, Field
 from providers.HomeCaptcha import HomeCaptcha
 from ..helpers.Service import Service
@@ -69,6 +80,19 @@ class TempPasswordModel(BaseModel):
     )
 
 
+class OpenIDAccountConflict(Exception):
+    """
+    Raised when an OpenID identity cannot be safely paired with a local account.
+    The detail is meant to be returned to the caller. A non-active local account
+    is reported as 403, an ownership conflict as 409.
+    """
+
+    def __init__(self, detail: str, status_code: int = 409) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.status_code = status_code
+
+
 class UserService(Service):
     """
     Basic CRUD API_operations on User
@@ -83,6 +107,7 @@ class UserService(Service):
         self.account_validation = self.config.get_account_validation() == "on"
         if self.verify_email or self.account_validation:
             self._uservalidation = UserValidation()
+        self._pw_hasher = PasswordHasher(self.config)
 
     COMMON_UPDATABLE_COLS = [
         User.email,
@@ -99,24 +124,109 @@ class UserService(Service):
 
     # check context to know if the email has to be verified
 
-    def add_openid_user(self, new_user: UserModelWithRights) -> UserIDT:
+    def find_by_oidc(self, issuer: str, subject: str) -> Optional[User]:
         """
-        Add or convert a user from OpenID information.
+        Find the local account linked to an external (issuer, subject) identity.
         """
-        # Search for existing user or guest
-        existing_person: Optional[Person] = (
-            self.session.query(Person)
-            .filter(Person.email.ilike(new_user.email))
-            .one_or_none()
+        link: Optional[UserOIDC] = self.session.scalars(
+            select(UserOIDC).where(
+                UserOIDC.issuer == issuer,
+                UserOIDC.subject == subject,
+            )
+        ).one_or_none()
+        if link is None:
+            return None
+        return self.session.get(User, link.user_id)
+
+    def _has_oidc_link(self, user_id: UserIDT) -> bool:
+        return (
+            self.session.scalars(
+                select(UserOIDC.id).where(UserOIDC.user_id == user_id).limit(1)
+            ).first()
+            is not None
         )
 
-        if existing_person is None:
-            # Create a new user
-            usr = User()
-            self.session.add(usr)
-            action_type = ActivationType.create
-        elif isinstance(existing_person, Guest):
-            # Convert guest to user
+    def _person_by_email(self, email: str) -> Optional[Person]:
+        """
+        Exact, case-insensitive lookup of a person (user or guest) by email.
+        Unlike with ilike(), '%' and '_' are not interpreted as wildcards.
+        """
+        matches = self.session.scalars(
+            select(Person)
+            .where(func.lower(Person.email) == email.strip().lower())
+            .limit(2)
+        ).all()
+        if len(matches) > 1:
+            raise OpenIDAccountConflict(DETAIL_OPENID_AMBIGUOUS_EMAIL)
+        return matches[0] if matches else None
+
+    def _link_oidc(self, user_id: UserIDT, issuer: str, subject: str) -> None:
+        now = DateTime.now_time()
+        self.session.add(
+            UserOIDC(
+                user_id=user_id,
+                issuer=issuer,
+                subject=subject,
+                created_on=now,
+                last_login=now,
+            )
+        )
+        self.session.flush()
+
+    def _mark_oidc_login(self, issuer: str, subject: str) -> None:
+        self.session.execute(
+            update(UserOIDC)
+            .where(
+                UserOIDC.issuer == issuer,
+                UserOIDC.subject == subject,
+            )
+            .values(last_login=DateTime.now_time())
+        )
+        self.session.commit()
+
+    @staticmethod
+    def openid_account_status_detail(status: Optional[int]) -> str:
+        """User-facing explanation for a local account which is not active."""
+        if status is None:
+            return DETAIL_OPENID_ACCOUNT_NOT_ACTIVE
+        return {
+            UserStatus.inactive.value: DETAIL_OPENID_ACCOUNT_INACTIVE,
+            UserStatus.pending.value: DETAIL_OPENID_ACCOUNT_PENDING,
+            UserStatus.blocked.value: DETAIL_OPENID_ACCOUNT_BLOCKED,
+        }.get(status, DETAIL_OPENID_ACCOUNT_NOT_ACTIVE)
+
+    def _resolve_or_create_openid_user(
+        self, new_user: UserModelWithRights
+    ) -> Tuple[User, Optional[ActivationType]]:
+        """
+        Map an OpenID identity to a local account: adopt a guest or a passwordless
+        account with the same email, or create a new user.
+
+        The returned action is None when an existing account is adopted, otherwise
+        it tells which kind of account creation happened, so that the caller can
+        start the normal administrator-validation workflow.
+        """
+        existing_person = self._person_by_email(new_user.email)
+        if isinstance(existing_person, User):
+            # Only passwordless accounts, e.g. created by a previous OpenID login
+            # before identities were persisted, can be adopted. An account with a
+            # password must be linked by its owner: an email at the provider does
+            # not prove ownership of the local account.
+            if existing_person.password:
+                if existing_person.status != UserStatus.active.value:
+                    # Approval is an account state, not an authentication method.
+                    # Do not hide it behind a "link required" conflict.
+                    raise OpenIDAccountConflict(
+                        self.openid_account_status_detail(existing_person.status),
+                        status_code=403,
+                    )
+                raise OpenIDAccountConflict(DETAIL_OPENID_LINK_REQUIRED)
+            if self._has_oidc_link(existing_person.id):
+                raise OpenIDAccountConflict(DETAIL_OPENID_IDENTITY_CONFLICT)
+            logger.info("OpenID: adopting passwordless user %d", existing_person.id)
+            return existing_person, None
+
+        if isinstance(existing_person, Guest):
             usr = existing_person.to_user()
             self.session.delete(existing_person)
             self.session.flush()
@@ -124,13 +234,23 @@ class UserService(Service):
             new_user.id = usr.id
             action_type = ActivationType.convert
         else:
-            # Existing user: just return the ID, no update
-            logger.info("OpenID User already exists : '%s'" % existing_person.email)
-            return existing_person.id
+            usr = User()
+            self.session.add(usr)
+            action_type = ActivationType.create
+
+        # OpenID users follow the same validation policy as registered ones.
+        new_user.status = (
+            UserStatus.inactive.value
+            if self.account_validation
+            else UserStatus.active.value
+        )
+        # OpenID users are considered to have a verified email.
+        new_user.mail_status = True
 
         cols_to_upd: List = [
             User.email,
             User.mail_status,
+            User.status,
             User.name,
             User.organisation,
             User.country,
@@ -138,18 +258,61 @@ class UserService(Service):
             User.usercreationreason,
             User.usercreationdate,
         ]
+        self._model_to_db(usr, new_user, cols_to_upd=cols_to_upd)
+        logger.info("OpenID user %s: %d", action_type.name, usr.id)
+        return usr, action_type
 
-        # OpenID users are considered to have a verified email
-        new_user.mail_status = True
+    def add_openid_user(
+        self, new_user: UserModelWithRights, issuer: str, subject: str
+    ) -> User:
+        """
+        Resolve the local account for a verified OpenID identity, creating it when
+        needed. (issuer, subject) is the identity; the email is only used on first
+        login, to eventually adopt a passwordless account or a guest.
 
-        self._model_to_db(
-            usr,
-            new_user,
-            cols_to_upd=cols_to_upd,
-        )
-
-        logger.info("OpenID User %s : '%s'" % (action_type.name, usr.email))
-        return usr.id
+        :raises OpenIDAccountConflict: When the email already belongs to an account
+                which cannot be safely adopted.
+        """
+        db_user = self.find_by_oidc(issuer, subject)
+        if db_user is not None:
+            self._mark_oidc_login(issuer, subject)
+            return db_user
+        try:
+            db_user, creation_action = self._resolve_or_create_openid_user(new_user)
+            self._link_oidc(db_user.id, issuer, subject)
+            self.session.commit()
+            if db_user.status == UserStatus.inactive.value:
+                # Same administrator-validation pipeline as an ordinary
+                # registration, otherwise an OpenID account would wait forever.
+                try:
+                    self._conditional_validation(
+                        db_user,
+                        ask_activate=True,
+                        inform_about_status=False,
+                        action_type=creation_action or ActivationType.update,
+                    )
+                except Exception:
+                    logger.exception(
+                        "OpenID: could not request validation for user %d",
+                        db_user.id,
+                    )
+            return db_user
+        except IntegrityError:
+            # Another callback created the same account/identity in between.
+            self.session.rollback()
+            db_user = self.find_by_oidc(issuer, subject)
+            if db_user is not None:
+                return db_user
+            existing_person = self._person_by_email(new_user.email)
+            if isinstance(existing_person, User):
+                # Never return an unlinked account here: the caller would issue
+                # a token without proof that this identity owns the account.
+                raise OpenIDAccountConflict(
+                    DETAIL_OPENID_LINK_REQUIRED
+                    if existing_person.password
+                    else DETAIL_OPENID_IDENTITY_CONFLICT
+                )
+            raise
 
     def create_user(
         self,
@@ -251,7 +414,8 @@ class UserService(Service):
         token_email = self._uservalidation.get_email_from_token(token, short)
         token_user_id = self._uservalidation.get_id_from_token(token, short)
         if (
-            token_email is None and email is not None and email != token_email
+            email is not None
+            and (token_email is None or token_email.lower() != email.lower())
         ) or token_user_id != user_id:
             raise HTTPException(
                 status_code=422,
@@ -259,10 +423,66 @@ class UserService(Service):
             )
         return user_id
 
+    def verify_registration_token_throw(self, token: str) -> None:
+        """
+        Check the token sent by email to an unlogged user creating an account, which is not yet in DB.
+        """
+        self._verify_token_throw(-1, token, short=False)
+        # only a token sent for creating an account, not one for another action without user id
+        if (
+            self._is_validation_active_throw().get_email_from_token(
+                token, short=False, action=ActivationType.create.value
+            )
+            is None
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=[DETAIL_INVALID_PARAMETER],
+            )
+
+    def registration_email_from_token(self, token: str) -> str:
+        """
+        The email of an unlogged user creating an account, from the token sent by email.
+        """
+        self.verify_registration_token_throw(token)
+        return str(
+            self._is_validation_active_throw().get_email_from_token(
+                token, short=False, action=ActivationType.create.value
+            )
+        )
+
     @staticmethod
-    def _verify_and_update_password_throw(new_password: str, usr: User):
-        with LoginService() as sce:
-            verified = sce.verify_and_update_password(new_password, usr)
+    def registration_email_from_token_for(config: Config, token: str) -> str:
+        """
+        The email of an unlogged user creating an account, from the token sent by email,
+        without opening a DB session.
+        """
+        verify_email = config.get_user_email_verification() == "on"
+        account_validation = config.get_account_validation() == "on"
+        if not (verify_email or account_validation):
+            raise HTTPException(
+                status_code=422,
+                detail=[DETAIL_VALIDATION_NOT_ACTIVE],
+            )
+        uservalidation = UserValidation()
+        token_email = uservalidation.get_email_from_token(token, False)
+        token_user_id = uservalidation.get_id_from_token(token, False)
+        if token_user_id != -1 or (
+            uservalidation.get_email_from_token(
+                token, short=False, action=ActivationType.create.value
+            )
+            is None
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=[DETAIL_INVALID_PARAMETER],
+            )
+        return str(token_email)
+
+    def _verify_and_update_password_throw(self, new_password: str, usr: User):
+        verified = self._pw_hasher.verify_and_update_password(
+            new_password, usr, self.session
+        )
         if not verified:
             raise HTTPException(
                 status_code=403,
@@ -547,6 +767,15 @@ class UserService(Service):
         self._validate_user_throw(
             update_src, user_to_update, (User.password in cols_to_upd)
         )
+        # A new password or a lost active status kills all refresh tokens
+        revoke_tokens = user_to_update.id is not None and (
+            (User.password in cols_to_upd and update_src.password not in ("", None))
+            or (
+                User.status in cols_to_upd
+                and update_src.status != user_to_update.status
+                and update_src.status != UserStatus.active.value
+            )
+        )
         # change status_date and mail_status_date if values were modified
         now = DateTime.now_time()
         if update_src.status != user_to_update.status:
@@ -570,21 +799,29 @@ class UserService(Service):
                 )
                 setattr(user_to_update, "organization_id", org_id)
             else:
+                value: Any
                 if update_src.id == -1 and col == User.usercreationdate:
                     value = DateTime.now_time()
                 elif col == User.password:
                     value = getattr(update_src, User.password.name)
                     if value not in ("", None):
-                        with LoginService() as sce:
-                            value = sce.hash_password(value)
+                        value = self._pw_hasher.hash_password(value)
                 else:
                     value = getattr(update_src, col.name)
+                if (
+                    update_src.id == -1
+                    and col == User.usercreationreason
+                    and value is None
+                ):
+                    value = ""
                 if update_src.id == -1 or value is not None:
                     setattr(user_to_update, col.name, value)
         if actions is not None:
             # Set roles so that requested actions will be possible
             all_roles = {a_role.name: a_role for a_role in self.session.query(Role)}
             RightsBO.set_allowed_actions(user_to_update, actions, all_roles)
+        if revoke_tokens:
+            RefreshTokenService.revoke_all_for_user(self.session, user_to_update.id)
         self.session.commit()
         return None
 
@@ -618,6 +855,28 @@ class UserService(Service):
                 status_code=422,
                 detail=detail,
             )
+
+    def _pending_email(
+        self,
+        update_src: UserModelWithRights,
+        user_to_update: User,
+        current_user: Optional[User],
+    ) -> Optional[str]:
+        """
+        The new email of an active user changing their own email, when emails are verified.
+        It replaces the current one only once confirmed, so a typo does not lock the account.
+        """
+        if (
+            self.verify_email is not True
+            or self._uservalidation is None
+            or current_user is None
+            or current_user.id != user_to_update.id
+            or user_to_update.status != UserStatus.active.value
+            or str(update_src.email or "").lower()
+            == str(user_to_update.email or "").lower()
+        ):
+            return None
+        return update_src.email
 
     def _mail_status_on(
         self, update_src: UserModelWithRights, user_to_update: User
@@ -688,6 +947,8 @@ class UserService(Service):
         is_admin = current_user is not None and self._current_is_admin(current_user)
         # check if the account needs validation or re-validation
         ask_activate = None
+        # new email of the user, written only once confirmed
+        pending_email: Optional[str] = None
         if is_admin:
             # only update actions from admin - not from profile
             if current_user is not None and current_user.id != user_to_update.id:
@@ -699,8 +960,15 @@ class UserService(Service):
             if update_src.status_admin_comment != user_to_update.status_admin_comment:
                 cols_to_upd.append(User.status_admin_comment)
             ask_activate = False
-
-        elif self._is_major_data_change(update_src, user_to_update):
+        else:
+            pending_email = self._pending_email(
+                update_src, user_to_update, current_user
+            )
+            if pending_email is not None:
+                # the current email stays valid until the new one is confirmed
+                update_src.email = user_to_update.email
+                cols_to_upd[:] = [col for col in cols_to_upd if col is not User.email]
+        if not is_admin and self._is_major_data_change(update_src, user_to_update):
             # validate and throw error if needed
             self._validate_user_throw(update_src, user_to_update)
             # condition for mail_status==True
@@ -734,6 +1002,18 @@ class UserService(Service):
             actions=actions,
         )
         logger.info("User %s :  '%s'" % (action_type.name, user_to_update.email))
+        if pending_email is not None and self._uservalidation is not None:
+            # the user is disconnected until the new email is confirmed or logs in again with the previous one
+            RefreshTokenService.revoke_all_for_user(self.session, user_to_update.id)
+            self.session.commit()
+            # the token carries the new email, the previous one is informed
+            self._uservalidation.request_email_verification(
+                pending_email,
+                self._get_assistance_email(),
+                action=ActivationType.update,
+                id=user_to_update.id,
+                previous_email=user_to_update.email,
+            )
         # condition send validation request email only if not is_admin and account_validation is "on"
         self._conditional_email_verification(update_src, user_to_update, action_type)
         self._conditional_validation(
@@ -823,7 +1103,14 @@ class UserService(Service):
             # "orcid",
         ]
         for f in major_fields:
-            if getattr(update_src, f) != getattr(user_to_update, f):
+            new_val = getattr(update_src, f)
+            if (
+                f == "usercreationreason"
+                and user_to_update.id is not None
+                and new_val is None
+            ):
+                continue
+            if new_val != getattr(user_to_update, f):
                 return True
         return False
 
@@ -1033,6 +1320,48 @@ class UserService(Service):
         )
         return update_src, add_cols
 
+    def _pending_email_from_token(
+        self, user: User, token: Optional[str]
+    ) -> Optional[str]:
+        """
+        The new email requested by the user, when the token was sent to confirm an email change.
+        """
+        if not token or self.verify_email is not True or self._uservalidation is None:
+            return None
+        email = self._uservalidation.get_email_from_token(token)
+        user_id = self._uservalidation.get_id_from_token(token)
+        if (
+            email is None
+            or user_id != user.id
+            or email.lower() == str(user.email or "").lower()
+        ):
+            return None
+        return email
+
+    def _confirm_pending_email_throw(
+        self,
+        user: User,
+        update_src: UserModelWithRights,
+        pending_email: str,
+        password: Optional[str],
+    ) -> Tuple[UserModelWithRights, List]:
+        """
+        The user confirmed the new email: it replaces the current one.
+        With account validation, the account then waits for the users admins validation.
+        """
+        # the link alone must not move the account to another email
+        self._verify_and_update_password_throw(str(password), user)
+        # the email may have been taken since the request
+        self._has_identical_user_throw({"email": pending_email}, False, user.id)
+        update_src.email = pending_email
+        update_src.mail_status = True
+        update_src.mail_status_date = DateTime.now_time()
+        cols: List[Any] = [User.email, User.mail_status, User.mail_status_date]
+        if self.account_validation is True:
+            update_src.status = UserStatus.inactive.value
+            cols.append(User.status)
+        return update_src, cols
+
     def _refresh_any_status(
         self,
         user_id: UserIDT,
@@ -1069,7 +1398,13 @@ class UserService(Service):
                 status_code=422,
                 detail=[DETAIL_NOTHING_DONE],
             )
-        if self.verify_email is True and user.mail_status is not True and token:
+        pending_email = self._pending_email_from_token(user, token)
+        if pending_email is not None:
+            update_src, add_cols = self._confirm_pending_email_throw(
+                user, update_src, pending_email, password
+            )
+            cols_to_upd.extend(add_cols)
+        elif self.verify_email is True and user.mail_status is not True and token:
             update_src, add_cols = self._refresh_mail_status_throw(
                 user, update_src, token, password
             )
@@ -1104,6 +1439,14 @@ class UserService(Service):
                 update_src,
                 cols_to_upd=cols_to_upd,
             )
+        if pending_email is not None and self.account_validation is True:
+            # send activation request to users administrators
+            self._conditional_validation(
+                user,
+                ask_activate=True,
+                inform_about_status=False,
+                action_type=ActivationType.update,
+            )
 
     def _current_is_admin(
         self, current_user: User, is_main_admin: bool = False
@@ -1120,9 +1463,8 @@ class UserService(Service):
             return current_user.has_role(Role.USERS_ADMINISTRATOR)
         return is_admin
 
-    @staticmethod
     def _verify_temp_password(
-        temp_password: str, temp: Optional[TempPasswordReset]
+        self, temp_password: str, temp: Optional[TempPasswordReset]
     ) -> bool:
         """
         Returns ``True`` if the temporary password is valid for the specified user id.
@@ -1130,14 +1472,15 @@ class UserService(Service):
         """
         if temp is None:
             return False
-        with LoginService() as sce:
-            if sce.use_double_hash(temp.temp_password):
-                verified = sce.pwd_context.verify(
-                    sce.get_hmac(temp_password), temp.temp_password
-                )
-            else:
-                # Try with plaintext password.
-                verified = sce.pwd_context.verify(temp_password, temp.temp_password)
+        if self._pw_hasher.use_double_hash(temp.temp_password):
+            verified = self._pw_hasher.pwd_context.verify(
+                self._pw_hasher.get_hmac(temp_password), temp.temp_password
+            )
+        else:
+            # Try with plaintext password.
+            verified = self._pw_hasher.pwd_context.verify(
+                temp_password, temp.temp_password
+            )
         if not verified:
             raise HTTPException(
                 status_code=401,
@@ -1231,11 +1574,10 @@ class UserService(Service):
             if user_ask_reset is not None:
                 user_id = user_ask_reset.id
                 temp_password = uuid4().hex
-                with LoginService() as sce:
-                    hash_temp_password = sce.hash_password(temp_password)
-                    temp_rs: Optional[TempPasswordReset] = self.session.get(
-                        TempPasswordReset, user_id
-                    )
+                hash_temp_password = self._pw_hasher.hash_password(temp_password)
+                temp_rs: Optional[TempPasswordReset] = self.session.get(
+                    TempPasswordReset, user_id
+                )
                 if temp_rs is None:
                     temp_rs = TempPasswordReset()
                     temp_rs.user_id = user_id

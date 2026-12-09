@@ -4,6 +4,7 @@
 #
 #  Models used in CRUD API_operations.
 #
+import re
 from typing import Any, Dict, List, Optional, Union
 
 from API_models.constants import FORMULAE
@@ -11,7 +12,7 @@ from BO.Collection import CollectionIDT
 from BO.ColumnUpdate import ColUpdate
 from BO.DataLicense import AccessLevelEnum, LicenseEnum
 from BO.Job import DBJobStateEnum
-from BO.Project import ProjectBO, ProjectColumns, ProjectUserStats
+from BO.Project import ProjectBO, ProjectUserStats, TITLE_REGEXP
 from BO.ProjectSet import ProjectSetColumnStats
 from BO.Sample import SampleTaxoStats
 from DB.Acquisition import Acquisition
@@ -61,6 +62,23 @@ class _OrganizationModel(DescriptiveModel):
 
 
 OrganizationModel = combine_models(Organization, _OrganizationModel)
+
+
+class EDMOOrganizationModel(BaseModel):
+    """
+    An organization in EDMO, https://edmo.seadatanet.org/
+    """
+
+    code: int = Field(
+        title="EDMO code",
+        description="EDMO code of the organization, stored in directories as edmo:<code>.",
+        examples=[1410],
+    )
+    name: str = Field(
+        title="EDMO name",
+        description="Official name of the organization in EDMO.",
+        examples=["Akvaplan-NIVA AS"],
+    )
 
 
 # Minimal user information
@@ -144,11 +162,13 @@ class _FullUserModel(_MinimalUserModel):
         examples=["0000-0001-2345-6789"],
     )
     usercreationdate = Field(
+        default=None,
         title="User creation date",
         description="The date of creation of the user, as text formatted according to the ISO 8601 standard.",
         examples=["2020-11-05T12:31:48.299713"],
     )
     usercreationreason = Field(
+        default=None,
         title="User creation reason",
         description="Paragraph describing the usage of EcoTaxa made by the user.",
         examples=["Analysis of size and shapes of plastic particles"],
@@ -227,7 +247,13 @@ class _Project2Model(DescriptiveModel):
     )
     rf_models_used: str = Field(title="Rf models used", description="", examples=[""])
     cnn_network_id: str = Field(
-        title="Cnn network id", description="", examples=["SCN_zooscan_group1"]
+        title="CNN model id", description="", examples=["SCN_zooscan_group1"]
+    )
+    cnn_image_position: int = Field(
+        ge=1,
+        title="CNN image position",
+        description="Use image at this position (following imgrank) for predictions.",
+        examples=[1],
     )
     access: AccessLevelEnum = Field(
         title="Access level",
@@ -466,6 +492,15 @@ class _AddedToProject(BaseModel):
     # owner: UserModel = Field(title="Owner of this project")
 
 
+def _validate_title(v: Optional[str], what: str = "Project") -> Optional[str]:
+    if v is not None and re.fullmatch(TITLE_REGEXP, v) is None:
+        raise ValueError(
+            "%s title must not contain tabs or leading/trailing spaces." % what
+        )
+    return v
+
+
+
 class ProjectModel(_AddedToProject, _ProjectModelFromDB):
     """
     Basic and computed information about the Project."""
@@ -481,6 +516,13 @@ class ProjectModel(_AddedToProject, _ProjectModelFromDB):
     )
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        ret = _validate_title(v, "Project")
+        assert ret is not None
+        return ret
 
 
 class ProjectReq(BaseModel):
@@ -537,9 +579,16 @@ class ProjectReq(BaseModel):
     )
     cnn_network_id: Optional[str] = Field(
         default=None,
-        title="Cnn network id",
+        title="CNN model id",
         description="",
         examples=["SCN_zooscan_group1"],
+    )
+    cnn_image_position: Optional[int] = Field(
+        default=None,
+        ge=1,
+        title="CNN image position",
+        description="Use image at this position (following imgrank) for predictions",
+        examples=[1],
     )
     formulae: Optional[str] = Field(
         title="Formulae",
@@ -565,6 +614,11 @@ class ProjectReq(BaseModel):
         title="Contact",
         description="The contact person is a manager who serves as the contact person for other users and EcoTaxa's managers.",
     )
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_title(v, "Project")
 
     @field_validator("formulae")
     @classmethod
@@ -712,6 +766,80 @@ class SampleModel(_SampleModelFromDB):
     )
 
 
+class SamplesSearchReq(BaseModel):
+    """
+    Body form of GET /samples/search, for long project lists which could exceed URL length limits.
+    The parameters must not also be sent in the query string.
+    """
+
+    project_ids: str = Field(
+        title="Project Ids",
+        description="String containing the list of one or more project id separated by non-num char.",
+        examples=["1,55"],
+    )
+    id_pattern: str = Field(
+        default="",
+        title="Pattern Id",
+        description="Sample id textual pattern. Use * or '' for 'any matches'. Match is case-insensitive.",
+        examples=["*"],
+    )
+
+
+class SampleMapPointsReq(BaseModel):
+    """
+    The located samples of projects for a map: every sample when they are few, else grouped
+    by latitude/longitude rounded to a number of decimals.
+    """
+
+    project_ids: str = Field(
+        title="Project Ids",
+        description="String containing the list of one or more project id separated by non-num char.",
+        examples=["1,55"],
+    )
+    north: Optional[float] = Field(
+        default=None, title="North", description="Max latitude, none for no limit."
+    )
+    south: Optional[float] = Field(
+        default=None, title="South", description="Min latitude, none for no limit."
+    )
+    west: Optional[float] = Field(
+        default=None,
+        title="West",
+        description="Min longitude, none for no limit. West greater than East is a box across the antimeridian.",
+    )
+    east: Optional[float] = Field(
+        default=None, title="East", description="Max longitude, none for no limit."
+    )
+    max_samples: int = Field(
+        default=2000,
+        ge=0,
+        le=20000,
+        title="Max samples",
+        description="Up to this number of matching samples, every sample is returned, else they are grouped.",
+    )
+    precision: int = Field(
+        default=1,
+        ge=0,
+        le=4,
+        title="Precision",
+        description="Number of decimals of the rounded latitude/longitude, when grouped.",
+    )
+
+
+class SampleMapPointModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    lat: float = Field(title="Latitude", description="Of the sample, or rounded for a group.")
+    lon: float = Field(title="Longitude", description="Of the sample, or rounded for a group.")
+    nb_samples: int = Field(title="Number of samples", description="1 for a single sample.")
+    sample_id: SampleIDT = Field(
+        title="Sample id", description="The sample, or the lowest sample id of the group."
+    )
+    project_ids: List[ProjectIDT] = Field(
+        title="Project ids", description="The distinct projects of the samples, sorted."
+    )
+
+
 class _DBSampleTaxoStatsDescription(DescriptiveModel):
     sample_id: SampleIDT = Field(title="Sample id", description="The sample id.")
     used_taxa = Field(
@@ -804,6 +932,13 @@ class CreateProjectReq(BaseModel):
         json_schema_extra={"title": "Create project request Model"}
     )
 
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        ret = _validate_title(v, "Project")
+        assert ret is not None
+        return ret
+
 
 class BulkUpdateReq(BaseModel):
     target_ids: List[int] = Field(
@@ -893,19 +1028,6 @@ ProjectSetColumnStatsModel = dataclass_to_model_with_suffix(
 )
 
 
-class _ProjectColumnsDescription(DescriptiveModel):
-    projid: ProjectIDT = Field(
-        title="Project ID", description="Project ID from the call."
-    )
-    columns = Field(title="Columns", description="Column names from the call.")
-    values = Field(title="All rows", description="All rows regardless of emptiness.")
-
-
-ProjectColumnsModel = dataclass_to_model_with_suffix(
-    ProjectColumns, _ProjectColumnsDescription
-)
-
-
 class CreateCollectionReq(BaseModel):
     title: str = Field(
         title="Title", description="The collection title.", examples=["My collection"]
@@ -920,6 +1042,13 @@ class CreateCollectionReq(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={"title": "Create collection request Model"}
     )
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        ret = _validate_title(v, "Collection")
+        assert ret is not None
+        return ret
 
 
 class _AddedToCollection(BaseModel):
@@ -1107,6 +1236,11 @@ class CollectionReq(BaseModel):
         }
     )
 
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_title(v, "Collection")
+
 
 class _Job2Model(DescriptiveModel):
     id: JobIDT = Field(
@@ -1124,7 +1258,7 @@ class _Job2Model(DescriptiveModel):
     )
     state: str = Field(
         title="state",
-        description="What the job is doing. Could be 'P' for Pending (Waiting for an execution thread), 'R' for Running (Being executed inside a thread), 'A' for Asking (Needing user information before resuming), 'E' for Error (Stopped with error), 'F' for Finished (Done).",
+        description="What the job is doing. Could be 'P' for Pending (Waiting for an execution thread), 'S' for Starting, 'R' for Running (Being executed), 'A' for Asking (Needing user information before resuming), 'E' for Error (Stopped with error), 'F' for Finished (Done).",
         examples=[DBJobStateEnum.Finished],
     )
     step: str = Field(

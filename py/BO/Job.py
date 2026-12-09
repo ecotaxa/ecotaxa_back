@@ -6,10 +6,11 @@
 # The idea is to keep here the DB details, namely the fact that many fields are JSON-encoded.
 #
 from json import loads as json_loads, dumps as json_dumps, JSONDecodeError
-from typing import Dict, Optional, Any, List, Final
+from typing import Dict, Optional, Any, List, Final, Sequence
 
 from DB import Session
 from DB.Job import Job, JobIDT, DBJobStateEnum
+from DB.Project import ProjectIDT
 from DB.User import UserIDT
 from DB.helpers.Core import select
 from helpers import DateTime
@@ -31,6 +32,13 @@ class JobBO(object):
     RESTARTING_MESSAGE: Final = "Restarting"
     # An ack of Kill action
     KILLED_MESSAGE: Final = "Killed"
+
+    UNFINISHED_STATES: Final[Sequence[DBJobStateEnum]] = (
+        DBJobStateEnum.Pending,
+        DBJobStateEnum.Starting,
+        DBJobStateEnum.Running,
+        DBJobStateEnum.Asking,
+    )
 
     __slots__ = [
         "_job",
@@ -102,6 +110,42 @@ class JobBO(object):
             setattr(self._job, item, value)
 
     @classmethod
+    def find_jobs(
+        cls,
+        session: Session,
+        job_type: Optional[str] = None,
+        states: Optional[Sequence[DBJobStateEnum]] = UNFINISHED_STATES,
+        proj_id: Optional[ProjectIDT] = None,
+    ) -> List[Job]:
+        """
+        Return all non-archived jobs matching the optional `job_type`, `states`, and `proj_id` filters.
+        """
+        stmt = select(Job).where(Job.id > 0)
+        if job_type is not None:
+            stmt = stmt.where(Job.type == job_type)
+        if states is not None:
+            stmt = stmt.where(Job.state.in_(states))
+        jobs = list(session.scalars(stmt).all())
+        if proj_id is None:
+            return jobs
+        ret: List[Job] = []
+        for a_job in jobs:
+            if not a_job.params:
+                continue
+            try:
+                params = json_loads(a_job.params)
+            except ValueError:
+                continue
+            if not isinstance(params, dict):
+                continue
+            req = params.get("req")
+            if params.get("prj_id") == proj_id or (
+                isinstance(req, dict) and req.get("project_id") == proj_id
+            ):
+                ret.append(a_job)
+        return ret
+
+    @classmethod
     def get_one(cls, session: Session, job_id: JobIDT) -> Optional["JobBO"]:
         job = session.get(Job, job_id)
         if job is None:
@@ -129,6 +173,14 @@ class JobBO(object):
 
     def archive(self) -> None:
         """Put the job in archival space, negative ids"""
+        if self._job.state in (DBJobStateEnum.Pending, DBJobStateEnum.Asking):
+            current_state = (
+                self._job.state.value
+                if isinstance(self._job.state, DBJobStateEnum)
+                else self._job.state
+            )
+            self._job.state = DBJobStateEnum.Finished
+            self._job.progress_msg = f"Cleaned {current_state} by user"
         self._job.id = -self._job.id
 
     def __enter__(self):
@@ -136,8 +188,15 @@ class JobBO(object):
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self._session.commit()
-        self._session = None
+        if self._session is None:
+            return
+        try:
+            if exc_type is not None:
+                self._session.rollback()
+            else:
+                self._session.commit()
+        finally:
+            self._session = None
 
     @classmethod
     def create_job(cls, user_id: UserIDT, job_type: str, args: Dict) -> Job:

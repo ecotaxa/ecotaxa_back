@@ -2,7 +2,7 @@
   "openapi":"3.0.2",
   "info":{
     "title":"EcoTaxa",
-    "version":"0.0.50"
+    "version":"0.0.60"
   },
   "servers":[
     {
@@ -81,7 +81,7 @@
           "authentification"
         ],
         "summary":"Login",
-        "description":"**Login barrier,**\n\nIf successful, the login will return a **JWT** which will have to be used\nin bearer authentication scheme for subsequent calls.",
+        "description":"**Login barrier,**\n\nIf successful, the login will return a **JWT** which will have to be used\nin bearer authentication scheme for subsequent calls.\n\n*Deprecated*, use **/token** which returns a short-lived access token and a refresh token.",
         "operationId":"login",
         "requestBody":{
           "content":{
@@ -103,6 +103,131 @@
                   "title":"Response Login"
                 },
                 "example":"eyJ1c2VyX2lkIjo5OTN9.YUmHHw.-X4tsLsYbwldKL6vDgO3o4-aAxE"
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "deprecated":true
+      }
+    },
+    "/token":{
+      "post":{
+        "tags":[
+          "authentification"
+        ],
+        "summary":"Token",
+        "description":"**Login barrier, OAuth2 password flow.**\n\nReturns a short-lived **access_token**, to use in bearer authentication scheme,\nand a **refresh_token** to obtain a new pair from **/token/refresh** when it expires.\n\nScripts should call this once, then **store the refresh_token and reuse it** with\n/token/refresh on later runs, instead of logging in on every run.\nOnly the most recent logins of a user stay valid, older sessions are revoked.",
+        "operationId":"token",
+        "requestBody":{
+          "content":{
+            "application/x-www-form-urlencoded":{
+              "schema":{
+                "$ref":"#/components/schemas/Body_token"
+              }
+            }
+          },
+          "required":true
+        },
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/TokenRsp"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/token/refresh":{
+      "post":{
+        "tags":[
+          "authentification"
+        ],
+        "summary":"Refresh Token",
+        "description":"**Exchange a refresh token for a new access + refresh pair.**\n\nThe presented refresh token becomes invalid. Presenting it again revokes the whole session.\nSo **persist the new refresh_token each time**, replacing the previous one.",
+        "operationId":"refresh_token",
+        "requestBody":{
+          "content":{
+            "application/json":{
+              "schema":{
+                "$ref":"#/components/schemas/RefreshReq"
+              }
+            }
+          },
+          "required":true
+        },
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/TokenRsp"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/token/revoke":{
+      "post":{
+        "tags":[
+          "authentification"
+        ],
+        "summary":"Revoke Token",
+        "description":"**Logout: revoke a refresh token and all its predecessors/successors.**\n\nAlways succeeds, whatever the token.",
+        "operationId":"revoke_token",
+        "requestBody":{
+          "content":{
+            "application/json":{
+              "schema":{
+                "$ref":"#/components/schemas/RefreshReq"
+              }
+            }
+          },
+          "required":true
+        },
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{}
               }
             }
           },
@@ -866,6 +991,73 @@
         }
       }
     },
+    "/organizations/edmo_search":{
+      "get":{
+        "tags":[
+          "organizations"
+        ],
+        "summary":"Search Edmo Organizations",
+        "description":"**Search for organizations in EDMO** (European Directory of Marine Organisations), returns their EDMO code and official name.\n\nMeant for suggesting an official organization when creating a new one. Empty list if EDMO is not reachable.\n\n🔒 Any logged user, or an unlogged user creating an account, with the token received by email.",
+        "operationId":"search_edmo_organizations",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"name",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"string",
+              "title":"Name",
+              "description":"Part of the name, at least 3 characters, case-insensitive.",
+              "example":"sorbonne"
+            },
+            "description":"Part of the name, at least 3 characters, case-insensitive."
+          },
+          {
+            "name":"token",
+            "in":"query",
+            "required":false,
+            "schema":{
+              "title":"Token",
+              "description":"token in the url to validate request",
+              "type":"string",
+              "nullable":true
+            },
+            "description":"token in the url to validate request"
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"array",
+                  "items":{
+                    "$ref":"#/components/schemas/EDMOOrganizationModel"
+                  },
+                  "title":"Response Search Edmo Organizations"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/organizations":{
       "get":{
         "tags":[
@@ -933,17 +1125,36 @@
           "organizations"
         ],
         "summary":"Create Organization",
-        "description":"**Create a new organization**, return **NULL upon success.**\n\n🔒 Depending on logged user, different authorizations apply:\n- An administrator or user administrator or logged project manager can create an organization.\n- An ordinary logged user cannot create another organization this way.",
+        "description":"**Create a new organization**, return **NULL upon success.**\n\n🔒 Depending on logged user, different authorizations apply:\n- An administrator or user administrator can create organizations.\n- Any other logged user can create one, e.g. when updating one's profile.\n- An unlogged user creating an account can create one, with the token received by email.\n\nFor these last two, an organization they created before and that no person nor collection uses yet\nis replaced by the new one.",
         "operationId":"create_organization",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"token",
+            "in":"query",
+            "required":false,
+            "schema":{
+              "title":"Token",
+              "description":"token in the url to validate request",
+              "type":"string",
+              "nullable":true
+            },
+            "description":"token in the url to validate request"
+          }
+        ],
         "requestBody":{
+          "required":true,
           "content":{
             "application/json":{
               "schema":{
                 "$ref":"#/components/schemas/OrganizationModel"
               }
             }
-          },
-          "required":true
+          }
         },
         "responses":{
           "200":{
@@ -967,12 +1178,7 @@
               }
             }
           }
-        },
-        "security":[
-          {
-            "BearerOrCookieAuth":[]
-          }
-        ]
+        }
       }
     },
     "/organizations/{organization_id}":{
@@ -2639,75 +2845,6 @@
         }
       }
     },
-    "/project_set/projects":{
-      "get":{
-        "tags":[
-          "projects"
-        ],
-        "summary":"Project Set Get Projects",
-        "description":"**Returns projects statistics**, i.e. used taxa and classification states.",
-        "operationId":"project_set_get_projects",
-        "security":[
-          {
-            "BearerOrCookieAuth":[]
-          }
-        ],
-        "parameters":[
-          {
-            "name":"ids",
-            "in":"query",
-            "required":true,
-            "schema":{
-              "type":"string",
-              "title":"Ids",
-              "description":"String containing the list of one or more project id separated by non-num char. \n \n **If several ids are provided**, one stat record will be returned per project.",
-              "example":"1"
-            },
-            "description":"String containing the list of one or more project id separated by non-num char. \n \n **If several ids are provided**, one stat record will be returned per project."
-          },
-          {
-            "name":"fields",
-            "in":"query",
-            "required":false,
-            "schema":{
-              "title":"Fields",
-              "description":"Return the default fields (typically used in conjunction with an additional field list). To return selected fields.",
-              "default":"*default",
-              "example":"*default,fieldlist",
-              "type":"string",
-              "nullable":true
-            },
-            "description":"Return the default fields (typically used in conjunction with an additional field list). To return selected fields."
-          }
-        ],
-        "responses":{
-          "200":{
-            "description":"Successful Response",
-            "content":{
-              "application/json":{
-                "schema":{
-                  "type":"array",
-                  "items":{
-                    "$ref":"#/components/schemas/ProjectColumnsModel"
-                  },
-                  "title":"Response Project Set Get Projects"
-                }
-              }
-            }
-          },
-          "422":{
-            "description":"Validation Error",
-            "content":{
-              "application/json":{
-                "schema":{
-                  "$ref":"#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/project_set/taxo_stats":{
       "get":{
         "tags":[
@@ -2759,6 +2896,82 @@
                     "$ref":"#/components/schemas/ProjectTaxoStatsModel"
                   },
                   "title":"Response Project Set Get Stats"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post":{
+        "tags":[
+          "projects"
+        ],
+        "summary":"Project Set Get Stats Post",
+        "description":"**Returns projects statistics**, i.e. used taxa and classification states, with filters in the JSON body.",
+        "operationId":"project_set_get_stats_post",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"ids",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"string",
+              "title":"Ids",
+              "description":"String containing the list of one or more project id separated by non-num char. \n \n **If several ids are provided**, one stat record will be returned per project.",
+              "example":"1"
+            },
+            "description":"String containing the list of one or more project id separated by non-num char. \n \n **If several ids are provided**, one stat record will be returned per project."
+          },
+          {
+            "name":"taxa_ids",
+            "in":"query",
+            "required":false,
+            "schema":{
+              "type":"string",
+              "title":"Taxa Ids",
+              "description":"**If several taxa_ids are provided**, one stat record will be returned per requested taxa, if populated.\n \n **If taxa_ids is all**, all valued taxa in the project(s) are returned.",
+              "default":"",
+              "example":"all"
+            },
+            "description":"**If several taxa_ids are provided**, one stat record will be returned per requested taxa, if populated.\n \n **If taxa_ids is all**, all valued taxa in the project(s) are returned."
+          }
+        ],
+        "requestBody":{
+          "required":true,
+          "content":{
+            "application/json":{
+              "schema":{
+                "$ref":"#/components/schemas/ProjectFilters"
+              }
+            }
+          }
+        },
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"array",
+                  "items":{
+                    "$ref":"#/components/schemas/ProjectTaxoStatsModel"
+                  },
+                  "title":"Response Project Set Get Stats Post"
                 }
               }
             }
@@ -3542,7 +3755,7 @@
           "samples"
         ],
         "summary":"Samples Search",
-        "description":"**Search for samples.**",
+        "description":"**Search for samples.**\n\nFor long project lists, which could exceed URL length limits, use POST on the same path\nwith the same parameters in a JSON body.",
         "operationId":"samples_search",
         "security":[
           {
@@ -3601,6 +3814,106 @@
             }
           }
         }
+      },
+      "post":{
+        "tags":[
+          "samples"
+        ],
+        "summary":"Samples Search Post",
+        "description":"**Search for samples**, parameters in the JSON body.\n\nSame as GET /samples/search, for long project lists which could exceed URL length limits.\n\n`project_ids` and `id_pattern` must be in the body only: also sending one of them in the query string\nis refused with a 422 error.",
+        "operationId":"samples_search_post",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "requestBody":{
+          "required":true,
+          "content":{
+            "application/json":{
+              "schema":{
+                "$ref":"#/components/schemas/SamplesSearchReq"
+              }
+            }
+          }
+        },
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"array",
+                  "items":{
+                    "$ref":"#/components/schemas/SampleModel"
+                  },
+                  "title":"Response Samples Search Post"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/samples/map_points":{
+      "post":{
+        "tags":[
+          "samples"
+        ],
+        "summary":"Samples Map Points",
+        "description":"**Located samples of projects, for a map.**\n\nSamples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,\nevery sample is returned with `nb_samples` 1. Beyond, they are grouped by latitude and longitude rounded\nto `precision` decimals: one point per cell, with its number of samples, lowest sample id and projects.",
+        "operationId":"samples_map_points",
+        "requestBody":{
+          "content":{
+            "application/json":{
+              "schema":{
+                "$ref":"#/components/schemas/SampleMapPointsReq"
+              }
+            }
+          },
+          "required":true
+        },
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "items":{
+                    "$ref":"#/components/schemas/SampleMapPointModel"
+                  },
+                  "type":"array",
+                  "title":"Response Samples Map Points"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ]
       }
     },
     "/sample_set/taxo_stats":{
@@ -3984,6 +4297,69 @@
         }
       }
     },
+    "/instruments/cnn_networks":{
+      "get":{
+        "tags":[
+          "instruments"
+        ],
+        "summary":"Instrument Cnn Networks",
+        "description":"Returns the CNN networks (deep feature extractors) which can be used for each instrument,\nfrom the available networks whose name starts with the instrument one.",
+        "operationId":"instrument_cnn_networks",
+        "parameters":[
+          {
+            "name":"instrument",
+            "in":"query",
+            "required":false,
+            "schema":{
+              "title":"Instrument",
+              "description":"Only return the CNN networks for this instrument.",
+              "example":"UVP5HD",
+              "type":"string",
+              "nullable":true
+            },
+            "description":"Only return the CNN networks for this instrument."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"object",
+                  "additionalProperties":{
+                    "type":"array",
+                    "items":{
+                      "type":"string"
+                    }
+                  },
+                  "title":"Response Instrument Cnn Networks"
+                },
+                "example":{
+                  "FlowCam":[
+                    "flowcam",
+                    "flowcam_macro_2024-04"
+                  ],
+                  "UVP5HD":[
+                    "UVP5HD-2024-01"
+                  ]
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/process_set/update":{
       "post":{
         "tags":[
@@ -4116,12 +4492,12 @@
             "required":false,
             "schema":{
               "title":"Fields",
-              "description":"\n\nSpecify the needed object (and ancillary entities) fields.\n\nIt follows the naming convention 'prefix.field' : Prefix is either 'obj' for main object, 'fre' for free fields, 'img' for the visible image.\n\nThe column obj.imgcount contains the total count of images for the object.\n\nUse a comma to separate fields.\n\nMore help :\n\nYou can get the field labels by parsing the classiffieldlist returned by a call to https://ecotaxa.obs-vlfr.fr/api/docs#/projects/project_query_projects__project_id__get.\n\n**Note that the following fields must be prefixed with the header \"obj.\"** (for example → obj.orig_id):\n\nacquisid classif_auto_id, classif_auto_score, classif_auto_when, classif_crossvalidation_id,\nclassif_id, classif_qual, classif_who, classif_when, complement_info, depth_max, depth_min,\nlatitude, longitude, objdate, object_link, objid, objtime, orig_id, random_value, similarity, sunpos.\n\n**Note that the following fields must be prefixed with the header \"img.\"** (for example → img.file_name):\n\nfile_name, height, imgid, imgrank, file_name, objid, orig_file_name, thumb_file_name, thumb_height, thumb_width, width.\n\n**Note that the following fields must be prefixed with the header \"txo.\"** (for example → txo.display_name):\n\ncreation_datetime, creator_email, display_name, id, id_instance,aphia_id, lastupdate_datetime,\nname, nbrobj, nbrobjcum, parent_id, rename_to, source_desc, source_url, taxostatus, taxotype.\n\n**All other fields must be prefixed by the header \"fre.\"** (for example → fre.circ.).\n                   ",
+              "description":"\n\nSpecify the needed object (and ancillary entities) fields.\n\nMay instead be sent as `fields` in the JSON body, useful for long lists which could exceed URL length limits.\nSending it in both the query string and the body is refused with a 422 error.\n\nIt follows the naming convention 'prefix.field' : Prefix is either 'obj' for main object, 'fre' for free fields, 'img' for the visible image.\n\nThe column obj.imgcount contains the total count of images for the object.\n\nUse a comma to separate fields.\n\nMore help :\n\nYou can get the field labels by parsing the classiffieldlist returned by a call to https://ecotaxa.obs-vlfr.fr/api/docs#/projects/project_query_projects__project_id__get.\n\n**Note that the following fields must be prefixed with the header \"obj.\"** (for example → obj.orig_id):\n\nacquisid classif_auto_id, classif_auto_score, classif_auto_when, classif_crossvalidation_id,\nclassif_id, classif_qual, classif_who, classif_when, complement_info, depth_max, depth_min,\nlatitude, longitude, objdate, object_link, objid, objtime, orig_id, random_value, similarity, sunpos.\n\n**Note that the following fields must be prefixed with the header \"img.\"** (for example → img.file_name):\n\nfile_name, height, imgid, imgrank, file_name, objid, orig_file_name, thumb_file_name, thumb_height, thumb_width, width.\n\n**Note that the following fields must be prefixed with the header \"txo.\"** (for example → txo.display_name):\n\ncreation_datetime, creator_email, display_name, id, id_instance,aphia_id, lastupdate_datetime,\nname, nbrobj, nbrobjcum, parent_id, rename_to, source_desc, source_url, taxostatus, taxotype.\n\n**All other fields must be prefixed by the header \"fre.\"** (for example → fre.circ.).\n                   ",
               "example":"obj.longitude,fre.feret",
               "type":"string",
               "nullable":true
             },
-            "description":"\n\nSpecify the needed object (and ancillary entities) fields.\n\nIt follows the naming convention 'prefix.field' : Prefix is either 'obj' for main object, 'fre' for free fields, 'img' for the visible image.\n\nThe column obj.imgcount contains the total count of images for the object.\n\nUse a comma to separate fields.\n\nMore help :\n\nYou can get the field labels by parsing the classiffieldlist returned by a call to https://ecotaxa.obs-vlfr.fr/api/docs#/projects/project_query_projects__project_id__get.\n\n**Note that the following fields must be prefixed with the header \"obj.\"** (for example → obj.orig_id):\n\nacquisid classif_auto_id, classif_auto_score, classif_auto_when, classif_crossvalidation_id,\nclassif_id, classif_qual, classif_who, classif_when, complement_info, depth_max, depth_min,\nlatitude, longitude, objdate, object_link, objid, objtime, orig_id, random_value, similarity, sunpos.\n\n**Note that the following fields must be prefixed with the header \"img.\"** (for example → img.file_name):\n\nfile_name, height, imgid, imgrank, file_name, objid, orig_file_name, thumb_file_name, thumb_height, thumb_width, width.\n\n**Note that the following fields must be prefixed with the header \"txo.\"** (for example → txo.display_name):\n\ncreation_datetime, creator_email, display_name, id, id_instance,aphia_id, lastupdate_datetime,\nname, nbrobj, nbrobjcum, parent_id, rename_to, source_desc, source_url, taxostatus, taxotype.\n\n**All other fields must be prefixed by the header \"fre.\"** (for example → fre.circ.).\n                   "
+            "description":"\n\nSpecify the needed object (and ancillary entities) fields.\n\nMay instead be sent as `fields` in the JSON body, useful for long lists which could exceed URL length limits.\nSending it in both the query string and the body is refused with a 422 error.\n\nIt follows the naming convention 'prefix.field' : Prefix is either 'obj' for main object, 'fre' for free fields, 'img' for the visible image.\n\nThe column obj.imgcount contains the total count of images for the object.\n\nUse a comma to separate fields.\n\nMore help :\n\nYou can get the field labels by parsing the classiffieldlist returned by a call to https://ecotaxa.obs-vlfr.fr/api/docs#/projects/project_query_projects__project_id__get.\n\n**Note that the following fields must be prefixed with the header \"obj.\"** (for example → obj.orig_id):\n\nacquisid classif_auto_id, classif_auto_score, classif_auto_when, classif_crossvalidation_id,\nclassif_id, classif_qual, classif_who, classif_when, complement_info, depth_max, depth_min,\nlatitude, longitude, objdate, object_link, objid, objtime, orig_id, random_value, similarity, sunpos.\n\n**Note that the following fields must be prefixed with the header \"img.\"** (for example → img.file_name):\n\nfile_name, height, imgid, imgrank, file_name, objid, orig_file_name, thumb_file_name, thumb_height, thumb_width, width.\n\n**Note that the following fields must be prefixed with the header \"txo.\"** (for example → txo.display_name):\n\ncreation_datetime, creator_email, display_name, id, id_instance,aphia_id, lastupdate_datetime,\nname, nbrobj, nbrobjcum, parent_id, rename_to, source_desc, source_url, taxostatus, taxotype.\n\n**All other fields must be prefixed by the header \"fre.\"** (for example → fre.circ.).\n                   "
           },
           {
             "name":"order_field",
@@ -4161,6 +4537,20 @@
               "nullable":true
             },
             "description":"\nAllows to return only a slice of the result, by returning a _maximum_ of window_size lines.\nIf no **unique order** is specified, the result can vary for same call and conditions."
+          },
+          {
+            "name":"img_order",
+            "in":"query",
+            "required":false,
+            "schema":{
+              "type":"integer",
+              "minimum":1,
+              "title":"Image position",
+              "description":"\nSelects which image to return for each object, by order of increasing `imgrank`.\n`1` (the default) returns the first/visible image, `2` the second one, and so on.\nWhen `img.` fields are requested, objects with fewer than `img_order` images are omitted from the result.",
+              "default":1,
+              "example":"1"
+            },
+            "description":"\nSelects which image to return for each object, by order of increasing `imgrank`.\n`1` (the default) returns the first/visible image, `2` the second one, and so on.\nWhen `img.` fields are requested, objects with fewer than `img_order` images are omitted from the result."
           }
         ],
         "requestBody":{
@@ -6373,6 +6763,124 @@
         }
       }
     },
+    "/admin/technical_export":{
+      "post":{
+        "tags":[
+          "admin"
+        ],
+        "summary":"Technical Export",
+        "description":"Start a technical PG dump-like export job for the given project, including its vault images.\n\n🔒 Current user needs *Manage* right on the requested project (or Admin).",
+        "operationId":"technical_export",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"project_id",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"integer",
+              "description":"Internal, numeric id of the project.",
+              "title":"Project Id",
+              "example":1
+            },
+            "description":"Internal, numeric id of the project."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"integer",
+                  "title":"Response Technical Export"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/technical_import":{
+      "post":{
+        "tags":[
+          "admin"
+        ],
+        "summary":"Technical Import",
+        "description":"Start a technical PG dump-like import job for a project archive (.tar.zst)\nfrom the current user's directory.\n\n🔒 Admin only (requires ENABLE_TECH_IMPORT to be enabled).",
+        "operationId":"technical_import",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"archive_name",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"string",
+              "description":"Name (or relative path) of the .tar.zst archive in the current user's directory.",
+              "title":"Archive Name",
+              "example":"export__TEK_1_20261127_0742.tar.zst"
+            },
+            "description":"Name (or relative path) of the .tar.zst archive in the current user's directory."
+          },
+          {
+            "name":"target_project_id",
+            "in":"query",
+            "required":false,
+            "schema":{
+              "description":"Optional target project ID to move all imported data to instead of the original project ID.",
+              "title":"Target Project Id",
+              "example":42,
+              "type":"integer",
+              "minimum":1,
+              "nullable":true
+            },
+            "description":"Optional target project ID to move all imported data to instead of the original project ID."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"integer",
+                  "title":"Response Technical Import"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/jobs/":{
       "get":{
         "tags":[
@@ -6419,12 +6927,12 @@
             "required":false,
             "schema":{
               "title":"Job status",
-              "description":"The job status: P(ending), R(unning), A(sking), E(rror), F(inished).",
+              "description":"The job status: P(ending), S(tarting), R(unning), A(sking), E(rror), F(inished).",
               "example":"F",
               "$ref":"#/components/schemas/DBJobStateEnum",
               "nullable":true
             },
-            "description":"The job status: P(ending), R(unning), A(sking), E(rror), F(inished)."
+            "description":"The job status: P(ending), S(tarting), R(unning), A(sking), E(rror), F(inished)."
           }
         ],
         "responses":{
@@ -6438,6 +6946,58 @@
                     "$ref":"#/components/schemas/JobModel"
                   },
                   "title":"Response List Jobs"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jobs/unfinished_predictions":{
+      "get":{
+        "tags":[
+          "jobs"
+        ],
+        "summary":"Count Unfinished Prediction Jobs",
+        "description":"**Return the number of unfinished Prediction jobs** targeting the given project.\n\nA job is unfinished unless it is Finished or in Error.\n\nAny authenticated user is allowed, regardless of their rights on the project.",
+        "operationId":"count_unfinished_prediction_jobs",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"project_id",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"integer",
+              "title":"Project Id",
+              "description":"Internal, numeric id of the project targeted by the jobs.",
+              "example":1
+            },
+            "description":"Internal, numeric id of the project targeted by the jobs."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"integer",
+                  "title":"Response Count Unfinished Prediction Jobs"
                 }
               }
             }
@@ -6690,16 +7250,6 @@
               "example":47445
             },
             "description":"Internal, the unique numeric id of this job."
-          },
-          {
-            "name":"Range",
-            "in":"header",
-            "required":false,
-            "schema":{
-              "title":"Range",
-              "type":"string",
-              "nullable":true
-            }
           }
         ],
         "responses":{
@@ -6710,7 +7260,8 @@
                 "schema":{}
               },
               "application/zip":{},
-              "text/tab-separated-values":{}
+              "text/tab-separated-values":{},
+              "application/zstd":{}
             }
           },
           "422":{
@@ -6825,6 +7376,57 @@
         }
       }
     },
+    "/user_files/unpack_status/{upload_id}":{
+      "get":{
+        "tags":[
+          "MyFiles"
+        ],
+        "summary":"Get Unpack Status",
+        "description":"**Status of the unpacking of an archive uploaded with TUS.** Poll it until state is 'done',\nor an error is returned. While unpacking, the Retry-After header suggests when to ask again.\n\nIf the upload failed, answers its HTTP error, with why nothing was kept as detail:\n422 for a refused upload (corrupt or empty archive, limit reached, file type not accepted),\n507 when the server has not enough disk space, 500 for other server errors.",
+        "operationId":"get_unpack_status",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"upload_id",
+            "in":"path",
+            "required":true,
+            "schema":{
+              "type":"string",
+              "description":"The TUS upload id, i.e. the last part of the Location returned when the upload was created.",
+              "title":"Upload Id",
+              "example":"fd8d989adda14069ba8495a71af1d6b8"
+            },
+            "description":"The TUS upload id, i.e. the last part of the Location returned when the upload was created."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/UnpackStatusModel"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/user_files/{sub_path}":{
       "get":{
         "tags":[
@@ -6879,7 +7481,7 @@
           "MyFiles"
         ],
         "summary":"Put User File",
-        "description":"**Upload a file for the current user files directory.**\n\nThe returned text will contain a server-side path which is usable for some file-related operations.\n\n*e.g. import.*",
+        "description":"**Upload a file for the current user files directory.**\n\nThe returned text will contain a server-side path which is usable for some file-related operations.\n\nNote: Any archive (zip, tar, tar.gz) will be automatically and recursively extracted.\n⚠️ For very big files, this can lead to timeouts and failed extraction ⚠️\nUsing chunks in upload (via TUS protocol, /users_files/upload/*) is a better option in this case,\nas decompression will continue in background if too long.\n\n*e.g. import.*",
         "operationId":"post_user_file",
         "requestBody":{
           "content":{
@@ -7534,6 +8136,47 @@
         },
         "type":"object",
         "title":"Body_remove_user_file"
+      },
+      "Body_token":{
+        "properties":{
+          "grant_type":{
+            "title":"Grant Type",
+            "type":"string",
+            "pattern":"^password$",
+            "nullable":true
+          },
+          "username":{
+            "type":"string",
+            "title":"Username"
+          },
+          "password":{
+            "type":"string",
+            "format":"password",
+            "title":"Password"
+          },
+          "scope":{
+            "type":"string",
+            "title":"Scope",
+            "default":""
+          },
+          "client_id":{
+            "title":"Client Id",
+            "type":"string",
+            "nullable":true
+          },
+          "client_secret":{
+            "format":"password",
+            "title":"Client Secret",
+            "type":"string",
+            "nullable":true
+          }
+        },
+        "type":"object",
+        "required":[
+          "username",
+          "password"
+        ],
+        "title":"Body_token"
       },
       "BulkUpdateReq":{
         "properties":{
@@ -8292,7 +8935,8 @@
             "description":"Available directories to identify people and organizations in collections settings",
             "default":{
               "orcid":"https://orcid.org/",
-              "edmo":"https://edmo.seadatanet.org/"
+              "edmo":"https://edmo.seadatanet.org/",
+              "ror":"https://ror.org/"
             },
             "example":{
               "https://edmo.seadatanet.org/":"edmo",
@@ -8324,7 +8968,7 @@
               "type":"string"
             },
             "type":"object",
-            "title":"User status",
+            "title":"User type",
             "description":"Application User type values",
             "default":{
               "guest":"guest",
@@ -8338,7 +8982,13 @@
             "type":"string",
             "title":"Password regexp",
             "description":"8 to 64 chars, at least one uppercase, one lowercase, one number and one special char in '#?!@%^&*-+' ",
-            "default":"^(?:(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[!@#?%^&+*-])).{8,64}$"
+            "default":"^(?:(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[!@#?%^&+*\\-])).{8,64}$"
+          },
+          "title_regexp":{
+            "type":"string",
+            "title":"Title regexp",
+            "description":"Project and collection title: No tab, no leading or trailing space.",
+            "default":"^(?:[^\\t ](?:[^\\t]*[^\\t ])?)?$"
           },
           "email_verification":{
             "type":"boolean",
@@ -8401,7 +9051,19 @@
             "type":"array",
             "title":"Accepted mime types",
             "description":"File import and My Files, list of accepted mime types",
-            "default":[]
+            "default":[
+              "application/zip",
+              "application/gzip",
+              "application/x-tar",
+              "text/plain",
+              "text/csv",
+              "text/tab-separated-values",
+              "image/jpeg",
+              "image/png",
+              "image/x-png",
+              "image/gif",
+              "image/tiff"
+            ]
           },
           "archive_extensions":{
             "items":{
@@ -8410,7 +9072,16 @@
             "type":"array",
             "title":"Accepted archive extensions",
             "description":"File import and My Files, list of accepted archive extensions",
-            "default":[]
+            "default":[
+              "zip",
+              "tar",
+              "gzip",
+              "tar.gz",
+              "tgz",
+              "tar.bz2",
+              "tar.xz",
+              "gz"
+            ]
           },
           "all_in_one":{
             "type":"boolean",
@@ -8532,6 +9203,7 @@
         "type":"string",
         "enum":[
           "P",
+          "S",
           "R",
           "A",
           "E",
@@ -8662,6 +9334,29 @@
         ],
         "title":"DirectoryModel",
         "description":"A path + list of entries inside. The path is relative to an implied root."
+      },
+      "EDMOOrganizationModel":{
+        "properties":{
+          "code":{
+            "type":"integer",
+            "title":"EDMO code",
+            "description":"EDMO code of the organization, stored in directories as edmo:<code>.",
+            "example":1410
+          },
+          "name":{
+            "type":"string",
+            "title":"EDMO name",
+            "description":"Official name of the organization in EDMO.",
+            "example":"Akvaplan-NIVA AS"
+          }
+        },
+        "type":"object",
+        "required":[
+          "code",
+          "name"
+        ],
+        "title":"EDMOOrganizationModel",
+        "description":"An organization in EDMO, https://edmo.seadatanet.org/"
       },
       "ExportImagesOptionsEnum":{
         "type":"string",
@@ -9407,7 +10102,7 @@
           },
           "state":{
             "title":"state",
-            "description":"What the job is doing. Could be 'P' for Pending (Waiting for an execution thread), 'R' for Running (Being executed inside a thread), 'A' for Asking (Needing user information before resuming), 'E' for Error (Stopped with error), 'F' for Finished (Done).",
+            "description":"What the job is doing. Could be 'P' for Pending (Waiting for an execution thread), 'S' for Starting, 'R' for Running (Being executed), 'A' for Asking (Needing user information before resuming), 'E' for Error (Stopped with error), 'F' for Finished (Done).",
             "example":"F",
             "type":"string",
             "nullable":true
@@ -10328,7 +11023,6 @@
               "type":"string"
             },
             "type":"array",
-            "minItems":1,
             "title":"Features",
             "description":"The object features AKA free column, to use in the algorithm. Features must be common to all projects, source ones and destination one."
           },
@@ -10447,33 +11141,6 @@
           "orig_id"
         ],
         "title":"ProcessModel"
-      },
-      "ProjectColumnsModel":{
-        "properties":{
-          "projid":{
-            "type":"integer",
-            "title":"Project ID",
-            "description":"Project ID from the call."
-          },
-          "columns":{
-            "items":{
-              "type":"string"
-            },
-            "type":"array",
-            "title":"Columns",
-            "description":"Column names from the call."
-          },
-          "values":{
-            "items":{
-              "type":"string"
-            },
-            "type":"array",
-            "title":"All rows",
-            "description":"All rows regardless of emptiness."
-          }
-        },
-        "type":"object",
-        "title":"ProjectColumnsModel"
       },
       "ProjectFilters":{
         "properties":{
@@ -10665,6 +11332,13 @@
             "title":"Filter last annotator",
             "description":"Coma-separated list of annotators, i.e. persons who validated the classification in last.",
             "example":"34,67",
+            "type":"string",
+            "nullable":true
+          },
+          "fields":{
+            "title":"Fields",
+            "description":"Only used by POST /object_set/{project_id}/query: same as its 'fields' query parameter, use it when the field list makes the URL too long. Sending 'fields' in both the query string and the body is refused with a 422 error. Ignored by the other endpoints.",
+            "example":"obj.longitude,fre.feret",
             "type":"string",
             "nullable":true
           }
@@ -10906,10 +11580,18 @@
             "nullable":true
           },
           "cnn_network_id":{
-            "title":"Cnn network id",
+            "title":"CNN model id",
             "description":"",
             "example":"SCN_zooscan_group1",
             "type":"string",
+            "nullable":true
+          },
+          "cnn_image_position":{
+            "title":"CNN image position",
+            "description":"Use image at this position (following imgrank) for predictions.",
+            "example":1,
+            "type":"integer",
+            "minimum":1.0,
             "nullable":true
           },
           "formulae":{
@@ -11098,10 +11780,18 @@
             "nullable":true
           },
           "cnn_network_id":{
-            "title":"Cnn network id",
+            "title":"CNN model id",
             "description":"",
             "example":"SCN_zooscan_group1",
             "type":"string",
+            "nullable":true
+          },
+          "cnn_image_position":{
+            "title":"CNN image position",
+            "description":"Use image at this position (following imgrank) for predictions",
+            "example":1,
+            "type":"integer",
+            "minimum":1.0,
             "nullable":true
           },
           "formulae":{
@@ -11315,6 +12005,20 @@
         ],
         "title":"RecastOperation"
       },
+      "RefreshReq":{
+        "properties":{
+          "refresh_token":{
+            "type":"string",
+            "title":"Refresh token",
+            "description":"A refresh token from /token or /token/refresh."
+          }
+        },
+        "type":"object",
+        "required":[
+          "refresh_token"
+        ],
+        "title":"Refresh request Model"
+      },
       "ResetPasswordReq":{
         "properties":{
           "id":{
@@ -11338,6 +12042,103 @@
         "type":"object",
         "title":"ResetPasswordReq",
         "description":"Minimal user information need to reset the password"
+      },
+      "SampleMapPointModel":{
+        "properties":{
+          "lat":{
+            "type":"number",
+            "title":"Latitude",
+            "description":"Of the sample, or rounded for a group."
+          },
+          "lon":{
+            "type":"number",
+            "title":"Longitude",
+            "description":"Of the sample, or rounded for a group."
+          },
+          "nb_samples":{
+            "type":"integer",
+            "title":"Number of samples",
+            "description":"1 for a single sample."
+          },
+          "sample_id":{
+            "type":"integer",
+            "title":"Sample id",
+            "description":"The sample, or the lowest sample id of the group."
+          },
+          "project_ids":{
+            "items":{
+              "type":"integer"
+            },
+            "type":"array",
+            "title":"Project ids",
+            "description":"The distinct projects of the samples, sorted."
+          }
+        },
+        "type":"object",
+        "required":[
+          "lat",
+          "lon",
+          "nb_samples",
+          "sample_id",
+          "project_ids"
+        ],
+        "title":"SampleMapPointModel"
+      },
+      "SampleMapPointsReq":{
+        "properties":{
+          "project_ids":{
+            "type":"string",
+            "title":"Project Ids",
+            "description":"String containing the list of one or more project id separated by non-num char.",
+            "example":"1,55"
+          },
+          "north":{
+            "title":"North",
+            "description":"Max latitude, none for no limit.",
+            "type":"number",
+            "nullable":true
+          },
+          "south":{
+            "title":"South",
+            "description":"Min latitude, none for no limit.",
+            "type":"number",
+            "nullable":true
+          },
+          "west":{
+            "title":"West",
+            "description":"Min longitude, none for no limit. West greater than East is a box across the antimeridian.",
+            "type":"number",
+            "nullable":true
+          },
+          "east":{
+            "title":"East",
+            "description":"Max longitude, none for no limit.",
+            "type":"number",
+            "nullable":true
+          },
+          "max_samples":{
+            "type":"integer",
+            "maximum":20000.0,
+            "minimum":0.0,
+            "title":"Max samples",
+            "description":"Up to this number of matching samples, every sample is returned, else they are grouped.",
+            "default":2000
+          },
+          "precision":{
+            "type":"integer",
+            "maximum":4.0,
+            "minimum":0.0,
+            "title":"Precision",
+            "description":"Number of decimals of the rounded latitude/longitude, when grouped.",
+            "default":1
+          }
+        },
+        "type":"object",
+        "required":[
+          "project_ids"
+        ],
+        "title":"SampleMapPointsReq",
+        "description":"The located samples of projects for a map: every sample when they are few, else grouped\nby latitude/longitude rounded to a number of decimals."
       },
       "SampleModel":{
         "properties":{
@@ -11437,6 +12238,29 @@
         },
         "type":"object",
         "title":"SampleTaxoStatsModel"
+      },
+      "SamplesSearchReq":{
+        "properties":{
+          "project_ids":{
+            "type":"string",
+            "title":"Project Ids",
+            "description":"String containing the list of one or more project id separated by non-num char.",
+            "example":"1,55"
+          },
+          "id_pattern":{
+            "type":"string",
+            "title":"Pattern Id",
+            "description":"Sample id textual pattern. Use * or '' for 'any matches'. Match is case-insensitive.",
+            "default":"",
+            "example":"*"
+          }
+        },
+        "type":"object",
+        "required":[
+          "project_ids"
+        ],
+        "title":"SamplesSearchReq",
+        "description":"Body form of GET /samples/search, for long project lists which could exceed URL length limits.\nThe parameters must not also be sent in the query string."
       },
       "SciExportTypeEnum":{
         "type":"string",
@@ -12288,6 +13112,128 @@
         },
         "type":"object",
         "title":"TaxonomyTreeStatus"
+      },
+      "TokenRsp":{
+        "properties":{
+          "access_token":{
+            "type":"string",
+            "title":"Access token",
+            "description":"Bearer token for API calls."
+          },
+          "token_type":{
+            "type":"string",
+            "title":"Token type",
+            "description":"Always 'bearer'.",
+            "default":"bearer"
+          },
+          "expires_in":{
+            "type":"integer",
+            "title":"Expires in",
+            "description":"Access token lifetime, in seconds."
+          },
+          "refresh_token":{
+            "type":"string",
+            "title":"Refresh token",
+            "description":"Single-use token for /token/refresh, rotated on each use."
+          },
+          "refresh_expires_in":{
+            "type":"integer",
+            "title":"Refresh expires in",
+            "description":"Refresh token lifetime, in seconds."
+          }
+        },
+        "type":"object",
+        "required":[
+          "access_token",
+          "expires_in",
+          "refresh_token",
+          "refresh_expires_in"
+        ],
+        "title":"Token response Model"
+      },
+      "UnpackStatusModel":{
+        "properties":{
+          "state":{
+            "type":"string",
+            "title":"State",
+            "description":"'unpacking', then 'done'.",
+            "example":"unpacking"
+          },
+          "name":{
+            "type":"string",
+            "title":"Name",
+            "description":"Uploaded file name.",
+            "example":"b_da_19.zip"
+          },
+          "percent":{
+            "type":"integer",
+            "title":"Percent",
+            "description":"Progress, 0 to 100, entries done out of entries total. It moves while entries are extracted, and may go down when a nested archive adds its own entries to the total. It stays below 100 until the result is published.",
+            "default":0,
+            "example":42
+          },
+          "entries_done":{
+            "title":"Entries done",
+            "description":"Entries extracted so far, in the uploaded archive and the nested archives opened so far.",
+            "example":420,
+            "type":"integer",
+            "nullable":true
+          },
+          "entries_total":{
+            "title":"Entries total",
+            "description":"Entries of the archives opened so far, nested archives included. Grows when a nested archive is opened.",
+            "example":1000,
+            "type":"integer",
+            "nullable":true
+          },
+          "files_done":{
+            "title":"Files done",
+            "description":"Files unpacked so far, nested archives included.",
+            "example":12000,
+            "type":"integer",
+            "nullable":true
+          },
+          "bytes_done":{
+            "title":"Bytes done",
+            "description":"Bytes unpacked so far, nested archives included.",
+            "example":123456789,
+            "type":"integer",
+            "nullable":true
+          },
+          "bytes_declared":{
+            "title":"Bytes declared",
+            "description":"Uncompressed size declared by the uploaded archive, nested archives not included.",
+            "example":223456789,
+            "type":"integer",
+            "nullable":true
+          },
+          "result_paths":{
+            "title":"Result paths",
+            "description":"When done, where the result is in My Files.",
+            "example":[
+              "my_folder/b_da_19"
+            ],
+            "items":{
+              "type":"string"
+            },
+            "type":"array",
+            "nullable":true
+          },
+          "updated":{
+            "type":"string",
+            "title":"Updated",
+            "description":"Last update, UTC ISO format.",
+            "example":"2026-11-12T14:00:00.123456+00:00"
+          }
+        },
+        "type":"object",
+        "required":[
+          "state",
+          "name",
+          "updated"
+        ],
+        "title":"UnpackStatusModel",
+        "description":"Status of the unpacking of an archive uploaded with TUS, to poll until state is 'done'.\nA failure is not a status, but the HTTP error of the poll."
       },
       "UserActivateReq":{
         "properties":{

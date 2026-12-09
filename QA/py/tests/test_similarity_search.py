@@ -8,9 +8,9 @@ from DB.helpers import Session
 from DB.CNNFeatureVector import ObjectCNNFeatureVector
 from starlette import status
 
-from tests.credentials import ADMIN_AUTH
+from tests.credentials import ADMIN_AUTH, ADMIN_USER_ID, USER_AUTH
 from tests.test_classification import classify_all
-from tests.test_import import do_test_import
+from tests.test_import import create_project, do_test_import
 from tests.test_objectset_query import _prj_query, OBJECT_SET_QUERY_URL
 
 copepod_id = 25828
@@ -151,3 +151,68 @@ def test_similarity_search(fastapi):
     assert rsp.status_code == status.HTTP_200_OK
     rsp_obj_ids = rsp.json()["object_ids"]
     assert rsp_obj_ids == list(reversed(obj_ids))
+
+
+def test_similarity_search_refused(fastapi):
+    # Needs Read on the project: a refusal is a 403, was a 500 (no RightsThrower)
+    prj_id = create_project(ADMIN_USER_ID, "Similarity Search refused", access="0")
+    url = f"/object_set/{prj_id}/similarity_search/1"
+    rsp = fastapi.post(url, json={})
+    assert rsp.status_code == status.HTTP_403_FORBIDDEN
+    rsp = fastapi.post(url, headers=USER_AUTH, json={})
+    assert rsp.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_similarity_search_enqueues_prediction(fastapi):
+    from tests.jobs import clear_all_jobs, get_pending_prediction_jobs
+
+    prj_id = do_test_import(fastapi, "Test SimSearch Enqueue Prediction")
+    obj_ids = _prj_query(fastapi, ADMIN_AUTH, prj_id)
+    target_id = obj_ids[0]
+
+    try:
+        # Configure cnn_network_id on the project and make it open for read-only users
+        rsp = fastapi.patch(
+            f"/projects/{prj_id}",
+            headers=ADMIN_AUTH,
+            json={"cnn_network_id": "zooscan2026", "access": "2"},
+        )
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        clear_all_jobs()
+
+        url = f"/object_set/{prj_id}/similarity_search/{target_id}"
+        req_and_filters = {"filters": {}, "request": {"project_id": prj_id, "target_id": target_id}}
+
+        # Read-only user (no annotate/manage right) must NOT launch a prediction job
+        rsp = fastapi.post(url, headers=USER_AUTH, json=req_and_filters)
+        assert rsp.status_code == status.HTTP_200_OK
+        assert (
+            rsp.json()["message"]
+            == "Some or all features are missing. Ask a project manager to launch a Prediction."
+        )
+        assert rsp.json()["neighbor_ids"] == []
+        assert rsp.json()["sim_scores"] == []
+        assert get_pending_prediction_jobs(prj_id) == []
+
+        # Anonymous user on open project must NOT launch a prediction job either
+        rsp = fastapi.post(url, json=req_and_filters)
+        assert rsp.status_code == status.HTTP_200_OK
+        assert (
+            rsp.json()["message"]
+            == "Some or all features are missing. Ask a project manager to launch a Prediction."
+        )
+        assert get_pending_prediction_jobs(prj_id) == []
+
+        # User with rights launches the prediction job
+        rsp = fastapi.post(url, headers=ADMIN_AUTH, json=req_and_filters)
+        assert rsp.status_code == status.HTTP_200_OK
+        assert rsp.json()["message"] == "Some or all features are missing. A Prediction was launched."
+        job_ids = get_pending_prediction_jobs(prj_id)
+        assert len(job_ids) == 1
+
+        # Calling again must not duplicate the pending Prediction job
+        rsp = fastapi.post(url, headers=ADMIN_AUTH, json=req_and_filters)
+        assert rsp.status_code == status.HTTP_200_OK
+        assert get_pending_prediction_jobs(prj_id) == job_ids
+    finally:
+        clear_all_jobs()

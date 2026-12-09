@@ -9,6 +9,7 @@ from typing import List, Dict, Optional
 from API_models.imports import SimpleImportReq, SimpleImportRsp, SimpleImportFields
 from BO.Bundle import InBundle
 from BO.Mappings import ProjectMapping
+from BO.Prediction import DeepFeatures, PredictionCause, PREDICTION_REGEN_MSG
 from BO.Project import ProjectBO
 from BO.Rights import RightsBO, Action
 from BO.helpers.ImportHelpers import ImportWhere, ImportHow
@@ -45,6 +46,7 @@ class SimpleImport(ImportServiceBase):
     def run(self, current_user_id: int) -> SimpleImportRsp:
         # Security check
         RightsBO.user_wants(self.session, current_user_id, Action.ANNOTATE, self.prj_id)
+        self._no_extraction_inside_throw(current_user_id)
         # Validate values in all cases, dry run or not.
         ret = self._validate()
         if len(ret.errors) > 0:
@@ -113,11 +115,21 @@ class SimpleImport(ImportServiceBase):
 
         # Recompute stats and so on
         ProjectBO.do_after_load(self.session, self.prj_id)
+        pred_job_id = DeepFeatures.enqueue_prediction_to_generate(
+            self.session,
+            self.prj_id,
+            self._get_owner_id(),
+            cause=PredictionCause.OBJECTS_ADDED,
+        )
         self.session.commit()
         if len(errors) == 0:
             # delete if imported from myfiles
             self.remove_source_path()
-        self.set_job_result(errors=errors, infos={"nb_images": nb_images})
+        self.set_job_result(
+            errors=errors,
+            infos={"nb_images": nb_images},
+            done_msg=PREDICTION_REGEN_MSG if pred_job_id else None,
+        )
 
     # Form fields to TSV values
     # TODO: Repeated constants from Mappings.py

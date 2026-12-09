@@ -244,6 +244,10 @@ MODELSAREA = %s
 USERSFILESAREA = %s
 SECURITY_PASSWORD_HASH=sha512_crypt
 SECURITY_PASSWORD_SALT=PePPER
+ACCESS_TOKEN_TTL = 3600
+REFRESH_TOKEN_TTL = 2678400
+MAX_REFRESH_FAMILIES = 10
+LEGACY_TOKENS = on
 APPMANAGER_Name=Sam One
 APPMANAGER_EMAIL=someone@somewhere.org
 MAILSERVICE_SECRET_KEY = THIS KEY MUST BE CHANGED ANS IS ONLY FOR TOKENS SENT BY MAIL
@@ -262,9 +266,21 @@ MAX_UPLOAD_SIZE = 681574400
 TIMETOLIVE = {TIMETOLIVE}
 ACCEPTED_MIME_TYPES = application/zip,application/gzip,application/x-tar,text/plain,text/csv,text/tab-separated-values,image/jpeg,image/png,image/x-png,image/gif,image/tiff
 ARCHIVE_EXTENSIONS = zip,tar,gzip,tar.gz,tar.bz2,tar.xz,gz
+# Tests must not depend on the free space of the host disk
+UNPACK_MIN_FREE_DISK = 0
 OPENID_CLIENT_ID=ecotaxa
 OPENID_CLIENT_SECRET=ugrv75rZRlVvUdk4YJE58sJulITDo0c8
 OPENID_METADATA_URL=https://my.keycloack.com/realms/theia/.well-known/openid-configuration
+OPENID_REQUIRE_VERIFIED_EMAIL = on
+MAX_CAPTCHA_TOKEN_LENGTH = 4096
+# Setting these enables captcha on registration, which tests don't expect
+#RECAPTCHAID =
+#RECAPTCHASECRET =
+#ALL_IN_ONE = off
+# Same values as in fastapi_fixture, which sets them in env before first import of main.py
+CORS_ALLOWED_ORIGINS = https://ecotaxoguide.example.org
+CORS_ALLOWED_ORIGIN_REGEX = ^http://((pkscope|planktoscope)[a-z0-9-]*\\.local|home\\.pkscope|192\\.168\\.4\\.1)(:\\d+)?$
+ENABLE_TECH_IMPORT = true
 """
 
     def write_config(self):

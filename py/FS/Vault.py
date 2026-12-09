@@ -2,9 +2,10 @@
 # This file is part of Ecotaxa, see license.md in the application root directory for license informations.
 # Copyright (C) 2015-2020  Picheral, Colin, Irisson (UPMC-CNRS)
 #
+import os
 import shutil
 from pathlib import Path, PurePath
-from typing import Set, Tuple
+from typing import IO, Optional, Set, Tuple
 
 
 class Vault(object):
@@ -69,6 +70,38 @@ class Vault(object):
         sub_path = "%s/%s" % (folder, filename)
         return sub_path
 
+    def store_image_stream(
+        self,
+        src: IO[bytes],
+        suffix: str,
+        img_id: int,
+        mini: bool = False,
+        chunk_size: int = 1024 * 1024,
+    ) -> str:
+        """
+        Store, i.e. copy, an image from a binary stream into self, with given ID.
+        :return: The image path, relative to root directory.
+        """
+        assert img_id is not None
+        folder, ndx_in_folder = self.address_for_id(img_id)
+        folder_path: Path = self.ensure_exists(folder)
+        filename = "%s%s%s" % (
+            ndx_in_folder,
+            "_mini" if mini else "",
+            suffix,
+        )
+        dest_img_path = folder_path.joinpath(filename)
+        part_img_path = folder_path.joinpath(f"{filename}.part")
+        try:
+            with open(part_img_path, "wb") as dst:
+                shutil.copyfileobj(src, dst, length=chunk_size)
+            os.replace(part_img_path, dest_img_path)
+        except BaseException:
+            part_img_path.unlink(missing_ok=True)
+            raise
+        sub_path = "%s/%s" % (folder, filename)
+        return sub_path
+
     BASE_URL = "https://ecotaxa.obs-vlfr.fr/vault/%s"
 
     def ensure_there(self, img_maybe: Path, sub_path: str) -> bool:  # pragma:nocover
@@ -79,20 +112,26 @@ class Vault(object):
         if not is_there:
             import requests
             import tempfile
-            from os import unlink
 
             file_end = 9 if "_mini" in sub_path else 5 if ".jpeg" in sub_path else 4
-            fout = tempfile.mktemp(suffix=sub_path[-file_end:])
-            r = requests.get(self.BASE_URL % sub_path, stream=True)
-            if r.status_code != 200:
-                return False
-            with open(fout, "wb") as f:
-                for chunk in r.iter_content(65536):
-                    f.write(chunk)
-            f.close()
-            img_id = int(sub_path[:-file_end].replace("/", ""))
-            self.store_image(Path(fout), img_id, file_end == 9)
-            unlink(fout)
+            fout: Optional[Path] = None
+            try:
+                with requests.get(
+                    self.BASE_URL % sub_path, stream=True, timeout=30
+                ) as r:
+                    if r.status_code != 200:
+                        return False
+                    with tempfile.NamedTemporaryFile(
+                        suffix=sub_path[-file_end:], delete=False
+                    ) as f:
+                        fout = Path(f.name)
+                        for chunk in r.iter_content(65536):
+                            f.write(chunk)
+                img_id = int(sub_path[:-file_end].replace("/", ""))
+                self.store_image(fout, img_id, file_end == 9)
+            finally:
+                if fout is not None:
+                    fout.unlink(missing_ok=True)
         return is_there
 
     def image_from_bkp(self, img_maybe: Path, sub_path: str) -> bool:  # pragma:nocover

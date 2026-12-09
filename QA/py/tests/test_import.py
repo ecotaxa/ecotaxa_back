@@ -636,3 +636,28 @@ def test_uvp6_via_myfile(fastapi, caplog):
     assert rsp.json()["total_objects"] == 15
 
     assert any(f"Importing UVP6 file [base]/b_da_19_Images" in line for line in log)
+
+
+def test_import_cnn_enqueues_prediction(fastapi):
+    from tests.jobs import clear_all_jobs, get_pending_prediction_jobs
+    from tests.test_patch_project import PATCH_URL
+
+    prj_id = create_project(ADMIN_USER_ID, "Import CNN Enqueue")
+    try:
+        rsp = fastapi.patch(
+            PATCH_URL.format(project_id=prj_id),
+            headers=ADMIN_AUTH,
+            json={"cnn_network_id": "zooscan2026"},
+        )
+        assert rsp.status_code == status.HTTP_200_OK, rsp.text
+        assert get_pending_prediction_jobs(prj_id) == []
+
+        params = dict(source_path=str(V6_DIR))
+        rsp = api_file_import(fastapi, prj_id, params, ADMIN_AUTH)
+        assert rsp.status_code == status.HTTP_200_OK
+        job = api_wait_for_stable_job(fastapi, rsp.json()["job_id"])
+        check_job_ok(job, "Done, an empty Prediction now generates deep features")
+
+        assert len(get_pending_prediction_jobs(prj_id)) == 1
+    finally:
+        clear_all_jobs()
