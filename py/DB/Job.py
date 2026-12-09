@@ -52,8 +52,6 @@ class Job(Model):
     """ JSON-encoded startup parameters """
     state: Mapped[str | None] = mapped_column(VARCHAR(1))
     """ What the job is doing """
-    step: Mapped[int | None] = mapped_column(INTEGER)
-    """ Where in the workflow the job is """
     progress_pct: Mapped[int | None] = mapped_column(INTEGER)
     """ The progress percentage for UI """
     progress_msg: Mapped[str | None] = mapped_column(VARCHAR())

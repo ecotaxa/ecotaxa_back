@@ -1261,11 +1261,6 @@ class _Job2Model(DescriptiveModel):
         description="What the job is doing. Could be 'P' for Pending (Waiting for an execution thread), 'S' for Starting, 'R' for Running (Being executed), 'A' for Asking (Needing user information before resuming), 'E' for Error (Stopped with error), 'F' for Finished (Done).",
         examples=[DBJobStateEnum.Finished],
     )
-    step: str = Field(
-        title="step",
-        description="Where in the workflow the job is. ",
-        examples=["null"],
-    )
     progress_pct: int = Field(
         title="progress_pct",
         description="The progress percentage for UI. ",
