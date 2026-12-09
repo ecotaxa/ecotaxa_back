@@ -1,14 +1,14 @@
 """cnn network reassign
 
 Revision ID: 6a457fe960c1
-Revises: c593af18f13a
+Revises: 3b876b1e9eea
 Create Date: 2026-10-07 16:00:00.000000
 
 """
 
 # revision identifiers, used by Alembic.
 revision = "6a457fe960c1"
-down_revision = "c593af18f13a"
+down_revision = "3b876b1e9eea"
 
 from typing import List
 
@@ -24,10 +24,12 @@ UPGRADE_SQL = r"""
 -- SQL port of the "match by instrument" rules of new_cnns_for_ecotaxa.R, applied only to the projects
 -- without CNN network (NULL or blank cnn_network_id) as they are in the DB at upgrade time.
 -- Projects with a network keep it, and their CNN features, untouched.
+-- FlowCam projects: a colour FlowCam (a "green" column in the object mapping, mappingobj) gets
+-- flowcam_colour_beta_2025-04-28, the others flowcam; without mapping, no network, with no fallback.
 -- Using the networks really available (MODELSAREA) and the instrument "clear" network, i.e. the only
 -- available network whose name starts with the instrument id (case and punctuation apart), a project gets:
---  - the network chosen by the R rules, if available;
---  - else the clear network, if any;
+--  - the network chosen by the R rules (FlowCam: by its mapping), if available;
+--  - else, except for FlowCam, the clear network, if any;
 --  - else nothing, it stays without network.
 -- Every change is logged in projects_cnn_reassign_log (kept for audit/downgrade, to drop later).
 CREATE TABLE projects_cnn_reassign_log (
@@ -51,13 +53,18 @@ WITH avail(network) AS (VALUES {available}),
                HAVING count(*) = 1),
      prj AS (SELECT projid,
                     instrument_id,
+                    mappingobj,
                     cnn_network_id AS old_cnn
                FROM projects
               WHERE NULLIF(btrim(cnn_network_id), '') IS NULL),
      r AS (SELECT prj.*,
                   CASE instrument_id
+                      -- FlowCam: colour or not, from the object mapping; NULL mapping gives NULL
+                      WHEN 'FlowCam' THEN CASE
+                                              WHEN (mappingobj ~ 'green') THEN 'flowcam_colour_beta_2025-04-28'
+                                              WHEN NOT (mappingobj ~ 'green') THEN 'flowcam'
+                                              END
                       -- match by instrument
-                      WHEN 'FlowCam' THEN 'flowcam'
                       WHEN 'IFCB' THEN 'ifcb'
                       WHEN 'ISIIS' THEN 'isiis'
                       WHEN 'PlanktoScope' THEN 'planktoscope_2022-09'
@@ -72,6 +79,8 @@ WITH avail(network) AS (VALUES {available}),
                     CASE
                         -- R choice available
                         WHEN r_cnn IN (SELECT network FROM avail) THEN r_cnn
+                        -- FlowCam: the mapping's choice only, no fallback
+                        WHEN r.instrument_id = 'FlowCam' THEN NULL
                         -- else the clear one, if any
                         ELSE clear.network
                         END AS new_cnn
