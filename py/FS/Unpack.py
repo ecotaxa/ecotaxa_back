@@ -863,7 +863,7 @@ class Unpacker(object):
         All or nothing: each move is journaled before it is done, and undone on failure,
         here or by the sweep after a kill, see _undo. Return the published names.
         """
-        published = list(staging.iterdir())
+        published = sorted(staging.iterdir())  # Same order on any filesystem
         backup = _backup_of(staging)
         backup.mkdir()
         with open(backup / JOURNAL, "a") as journal:
@@ -890,7 +890,7 @@ class Unpacker(object):
             and dst.is_dir()
             and not dst.is_symlink()
         ):
-            for a_child in list(src.iterdir()):
+            for a_child in sorted(src.iterdir()):
                 cls._merge(a_child, dst / a_child.name, backup, journal)
             src.rmdir()
         else:
