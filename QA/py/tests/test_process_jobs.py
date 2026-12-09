@@ -347,8 +347,9 @@ def test_parallel_jobs_execution(fastapi, jobs_as_process):
         results.append(job_info.result)
 
     elapsed = time.monotonic() - t0
+    # Sequential would be >= 4s, leave margin for slow CI (coverage) startup
     assert (
-        elapsed < 3.5
+        elapsed < 4.0
     ), f"4 x 1s jobs took {elapsed:.2f}s, expected parallel execution"
     pids = {r["pid"] for r in results}
     assert len(pids) == 4, f"Expected 4 distinct job PIDs, got {pids}"

@@ -325,31 +325,13 @@ class TSVFile(object):
                         image_to_write.orig_file_name
                     )
                     if how.vignette_maker.must_keep_original():
-                        # TODO: Put the code below in a def
-                        # In this case, the original image is kept in another DB line
-                        backup_img_to_write = Bean(**dicts_to_write["images"])
-                        backup_img_to_write.imgrank = 100
-                        backup_img_to_write.thumb_width = None
-                        backup_img_to_write.thumb_height = None
-                        # Store backup image into DB
-                        where.db_writer.add_vignette_backup(
-                            object_head_to_write, backup_img_to_write
+                        self.store_original_image(
+                            where,
+                            how,
+                            object_head_to_write,
+                            dicts_to_write["images"],
+                            image_to_write.orig_file_name,
                         )
-                        # Store original image
-                        orig_file_name = self.path_for_image(
-                            image_to_write.orig_file_name
-                        )
-                        sub_path = where.vault.store_image(
-                            orig_file_name, backup_img_to_write.imgid
-                        )
-                        # Get original image dimensions
-                        img_path = where.vault.image_path(sub_path)
-                        with open(img_path, "rb") as img_fd:
-                            with PIL_Image.open(img_fd) as im:
-                                (
-                                    backup_img_to_write.width,
-                                    backup_img_to_write.height,
-                                ) = im.size
 
                 if new_records > 0:
                     self.deal_with_images(where, how, image_to_write, instead_image)
@@ -919,6 +901,46 @@ class TSVFile(object):
             else:
                 ret = 3  # new image + new object_head + new object_fields
         return ret
+
+    def store_original_image(
+        self,
+        where: ImportWhere,
+        how: ImportHow,
+        object_head_to_write: Bean,
+        image_row: Dict,
+        orig_file_name: str,
+    ) -> None:
+        """
+        The vignette replaces the TSV image: keep the original in another DB line,
+        ranked from 100, one per image of the object.
+        :param image_row: The image DB line of the vignette, as read from the TSV.
+        :param orig_file_name: The original image, as named in the TSV.
+        """
+        backup_img_to_write = Bean(**image_row)
+        obj_ranks = how.image_ranks_per_obj.ranks_of(object_head_to_write.objid)
+        backup_img_to_write.imgrank = 1 + max(
+            [a_rank for a_rank in obj_ranks if a_rank >= 100],
+            default=99,
+        )
+        how.image_ranks_per_obj.add(
+            object_head_to_write.objid, backup_img_to_write.imgrank
+        )
+        backup_img_to_write.thumb_width = None
+        backup_img_to_write.thumb_height = None
+        # Store backup image into DB
+        where.db_writer.add_vignette_backup(object_head_to_write, backup_img_to_write)
+        # Store original image
+        sub_path = where.vault.store_image(
+            self.path_for_image(orig_file_name), backup_img_to_write.imgid
+        )
+        # Get original image dimensions
+        img_path = where.vault.image_path(sub_path)
+        with open(img_path, "rb") as img_fd:
+            with PIL_Image.open(img_fd) as im:
+                (
+                    backup_img_to_write.width,
+                    backup_img_to_write.height,
+                ) = im.size
 
     def deal_with_images(
         self,

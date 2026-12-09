@@ -717,6 +717,27 @@ def activate_user(
         )
 
 
+
+@app_router.post(
+    "/users/{user_id}/verification_mail",
+    operation_id="resend_verification_mail",
+    tags=["users"],
+    responses={200: {"content": {"application/json": {"example": None}}}},
+)
+def resend_verification_mail(
+    user_id: int = Path(
+        ..., description="Internal, the unique numeric id of this user.", examples=[1]
+    ),
+    current_user: int = Depends(get_current_user),
+) -> None:
+    """
+    **Send again the email verification mail** to a user whose email is not verified, return **NULL upon success.**
+
+    🔒 Users administrator only. Refused while the previous verification mail has not expired.
+    """
+    with UserService() as sce:
+        sce.resend_verification_mail(current_user, user_id)
+
 # forgotten password - send a reset request mail
 @app_router.post(
     "/users/reset_user_password",

@@ -31,6 +31,7 @@ URL_RESET_PWD = "/users/reset_user_password"
 URL_ACTIVATE = "/users/activate/"
 URL_ACTIVATE_USER = "/users/activate/{user_id}/{status}"
 LOGIN_URL = "/login"
+URL_RESEND_MAIL = "/users/{user_id}/verification_mail"
 
 
 def set_config_on(monkeypatch, validation="on"):
@@ -1162,3 +1163,132 @@ def test_login_pending_user_with_validation(monkeypatch, fastapi):
         assert "_sa_instance_state" in db_user.__dict__
         assert "password" in db_user.__dict__
         assert inspect(db_user).session is sce.session
+
+
+@pytest.mark.parametrize("mail_status", [False, None])
+def test_unverified_user_major_change_one_mail(monkeypatch, fastapi, mail_status):
+    # An unverified user (false, or NULL for accounts older than email verification) who changes
+    # a major field is deactivated and gets exactly one confirmation mail. Admins never trigger it.
+    get_last_token = set_config_on(monkeypatch, "off")
+    from API_operations.helpers.UserValidation import UserValidation
+
+    sent = []
+    orig = UserValidation.request_email_verification
+
+    def counting(self, *args, **kwargs):
+        sent.append(args[0])
+        return orig(self, *args, **kwargs)
+
+    monkeypatch.setattr(UserValidation, "request_email_verification", counting)
+    email = "unverified_%s@test.org" % str(mail_status).lower()
+    password = "Password123!"
+    db_user_id = create_db_user(
+        email=email,
+        name="Unverified %s" % mail_status,
+        password=password,
+        mail_status=mail_status,
+    )
+    url = USER_UPDATE_URL.format(user_id=db_user_id)
+    ref_json = {
+        "id": db_user_id,
+        "email": email,
+        "name": "Unverified renamed %s" % mail_status,
+        "organisation": "Test Org",
+        "country": "France",
+        "usercreationreason": "Test reason",
+    }
+    user_auth = {"Authorization": "Bearer " + str(db_user_id)}
+    rsp = fastapi.put(url, headers=user_auth, json=ref_json)
+    assert rsp.status_code == 200
+    assert sent == [email]
+    res_user = {"mail_status": False, "status": UserStatus.inactive.value}
+    assert verify_user(fastapi, db_user_id, ADMIN_AUTH, res_user) == []
+    token = get_last_token()
+    # the previous verification mail has not expired: no resend
+    rsp = fastapi.post(
+        URL_RESEND_MAIL.format(user_id=db_user_id), headers=USERS_ADMIN_AUTH
+    )
+    assert rsp.status_code == 422
+    assert sent == [email]
+
+    # an admin update of the inactive unverified user sends no verification mail
+    ref_json["status"] = UserStatus.inactive.value
+    rsp = fastapi.put(url, headers=ADMIN_AUTH, json=ref_json)
+    assert rsp.status_code == 200
+    assert sent == [email]
+
+    # the confirmation link reactivates the account (validation off)
+    user_confirm_email(
+        fastapi,
+        email,
+        ref_json={"password": password},
+        url=URL_ACTIVATE_USER.format(user_id=db_user_id, status="n"),
+        password=password,
+        token=token,
+        expected_rsp_code=200,
+        expected_login_code=200,
+    )
+    res_user = {"mail_status": True, "status": UserStatus.active.value}
+    assert verify_user(fastapi, db_user_id, ADMIN_AUTH, res_user) == []
+
+
+@pytest.mark.parametrize("validation", ["on", "off"])
+@pytest.mark.parametrize("mail_status", [False, None])
+def test_admin_resend_verification_mail(monkeypatch, fastapi, mail_status, validation):
+    get_last_token = set_config_on(monkeypatch, validation)
+    from API_operations.helpers.UserValidation import UserValidation
+    from API_operations.CRUD.Users import UserService
+    from DB.User import User
+    from helpers import DateTime
+    from datetime import timedelta
+
+    sent = []
+    orig = UserValidation.request_email_verification
+
+    def counting(self, *args, **kwargs):
+        sent.append(args[0])
+        return orig(self, *args, **kwargs)
+
+    monkeypatch.setattr(UserValidation, "request_email_verification", counting)
+    email = "resend_%s_%s@test.org" % (str(mail_status).lower(), validation)
+    password = "Password123!"
+    db_user_id = create_db_user(
+        email=email,
+        name="Resend %s %s" % (mail_status, validation),
+        password=password,
+        mail_status=mail_status,
+    )
+    url = URL_RESEND_MAIL.format(user_id=db_user_id)
+    # users administrators only
+    assert fastapi.post(url, headers=USER2_AUTH).status_code == 403
+    rsp = fastapi.post(url, headers=USERS_ADMIN_AUTH)
+    assert rsp.status_code == 200
+    assert sent == [email]
+    res_user = {"mail_status": mail_status, "status": UserStatus.active.value}
+    assert verify_user(fastapi, db_user_id, ADMIN_AUTH, res_user) == []
+    # not before the previous mail expires
+    assert fastapi.post(url, headers=USERS_ADMIN_AUTH).status_code == 422
+    assert sent == [email]
+    with UserService() as sce:
+        usr = sce.session.get(User, db_user_id)
+        usr.mail_status_date = DateTime.now_time() - timedelta(hours=2)
+        sce.session.commit()
+    assert fastapi.post(url, headers=USERS_ADMIN_AUTH).status_code == 200
+    assert sent == [email, email]
+    # confirming keeps the active user active, even with account validation
+    user_confirm_email(
+        fastapi,
+        email,
+        ref_json={"password": password},
+        url=URL_ACTIVATE_USER.format(user_id=db_user_id, status="n"),
+        password=password,
+        token=get_last_token(),
+        expected_rsp_code=200,
+        expected_login_code=200,
+    )
+    res_user = {"mail_status": True, "status": UserStatus.active.value}
+    assert verify_user(fastapi, db_user_id, ADMIN_AUTH, res_user) == []
+    # verified email or unknown user: nothing to do
+    assert fastapi.post(url, headers=USERS_ADMIN_AUTH).status_code == 422
+    url = URL_RESEND_MAIL.format(user_id=999999)
+    assert fastapi.post(url, headers=USERS_ADMIN_AUTH).status_code == 422

@@ -14,6 +14,7 @@ from PIL import Image as PIL_Image
 
 from BO.Mappings import ProjectMapping
 from BO.TSVFile import TSVFile
+from DB.helpers.Caches import RanksPerObject
 
 
 @pytest.mark.parametrize(
@@ -153,6 +154,7 @@ def test_tsv_do_import_closes_backup_pil_image(
         can_update_only=False,
         objects_and_images_to_skip=set(),
         existing_objects={},
+        image_ranks_per_obj=RanksPerObject(),
         vignette_maker=vignette_maker,
     )
     stats = SimpleNamespace(

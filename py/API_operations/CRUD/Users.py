@@ -563,6 +563,43 @@ class UserService(Service):
         )
         logger.info("User profile update %s :  '%s'" % (update_src.email, user_id))
 
+    def resend_verification_mail(
+        self, current_user_id: UserIDT, user_id: UserIDT
+    ) -> None:
+        """
+        A users administrator sends again the email verification mail, once the previous one expired.
+        """
+        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        if not self._current_is_admin(current_user, True):
+            raise HTTPException(status_code=403, detail=[NOT_AUTHORIZED])
+        self._uservalidation = self._is_validation_active_throw()
+        if self.verify_email is not True:
+            raise HTTPException(status_code=422, detail=[DETAIL_VALIDATION_NOT_ACTIVE])
+        user: Optional[User] = self.session.get(User, user_id)
+        if user is None:
+            raise HTTPException(status_code=422, detail=[NOT_FOUND])
+        now = DateTime.now_time()
+        if (
+            user.status == UserStatus.blocked.value
+            or user.mail_status is True
+            or (
+                user.mail_status_date is not None
+                and now - user.mail_status_date.replace(tzinfo=timezone.utc)
+                < timedelta(hours=SHORT_TOKEN_AGE)
+            )
+        ):
+            raise HTTPException(status_code=422, detail=[DETAIL_NOTHING_DONE])
+        self._uservalidation.request_email_verification(
+            user.email,
+            self._get_assistance_email(),
+            ActivationType.update,
+            user.id,
+            user.email,
+        )
+        # date of the last verification mail
+        user.mail_status_date = now
+        self.session.commit()
+
     def set_status_state_user(
         self,
         user_id: UserIDT,
@@ -987,6 +1024,12 @@ class UserService(Service):
                 keep_active = self._keep_active(current_user)
                 update_src.status = int(keep_active and mail_status is True)
                 cols_to_upd.append(User.status)
+                # unverified email: the deactivated user gets the confirmation mail
+                self._conditional_email_verification(
+                    update_src, user_to_update, action_type
+                )
+                update_src.mail_status_date = DateTime.now_time()
+                cols_to_upd.append(User.mail_status_date)
             ask_activate = self._ask_activate_on(
                 update_src, user_to_update, cols_to_upd, mail_status
             )
@@ -1015,7 +1058,6 @@ class UserService(Service):
                 previous_email=user_to_update.email,
             )
         # condition send validation request email only if not is_admin and account_validation is "on"
-        self._conditional_email_verification(update_src, user_to_update, action_type)
         self._conditional_validation(
             user_to_update,
             ask_activate,
@@ -1208,7 +1250,10 @@ class UserService(Service):
         else:
             update_src.mail_status = mail_status
             status_cols.append(User.mail_status)
-            keep_active = self._keep_active()
+            # confirming the email does not deactivate an active user
+            keep_active = self._keep_active() or (
+                user is not None and user.status == UserStatus.active.value
+            )
             update_src.status = int(keep_active and mail_status is True)
             if user is None or update_src.status != user.status:
                 status_cols.append(User.status)

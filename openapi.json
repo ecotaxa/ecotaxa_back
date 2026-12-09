@@ -861,6 +861,55 @@
         }
       }
     },
+    "/users/{user_id}/verification_mail":{
+      "post":{
+        "tags":[
+          "users"
+        ],
+        "summary":"Resend Verification Mail",
+        "description":"**Send again the email verification mail** to a user whose email is not verified, return **NULL upon success.**\n\n🔒 Users administrator only. Refused while the previous verification mail has not expired.",
+        "operationId":"resend_verification_mail",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"user_id",
+            "in":"path",
+            "required":true,
+            "schema":{
+              "type":"integer",
+              "description":"Internal, the unique numeric id of this user.",
+              "title":"User Id",
+              "example":1
+            },
+            "description":"Internal, the unique numeric id of this user."
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{}
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/users/reset_user_password":{
       "post":{
         "tags":[
