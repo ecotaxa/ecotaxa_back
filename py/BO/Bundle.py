@@ -7,7 +7,7 @@ import random
 import shutil
 from pathlib import Path
 # noinspection PyPackageRequirements
-from typing import Callable, List, Dict, Tuple, Generator
+from typing import Callable, List, Dict, Set, Tuple, Generator
 
 from BO.TSVFile import TSVFile
 from BO.Taxonomy import TaxonomyBO
@@ -86,6 +86,28 @@ class InBundle(object):
             self.sub_bundles.append(
                 UVP6Bundle(a_bundle, user_loc + "/" + bundle_loc, temp_dir)
             )
+
+    def names(self) -> List[str]:
+        """
+        What will be processed: TSV files relative names, then UVP6 bundles locations.
+        """
+        return list(self.possible_files_as_posix()) + [
+            a_bundle.user_loc for a_bundle in self.sub_bundles
+        ]
+
+    def keep_only(self, names: Set[str]) -> Tuple[List[str], List[str]]:
+        """
+        Forget what is not in names, e.g. what appeared since validation.
+        :return: what was forgotten, and what is in names but not here anymore.
+        """
+        present = set(self.names())
+        self.possible_files = [
+            a_file
+            for a_file in self.possible_files
+            if a_file.relative_to(self.path).as_posix() in names
+        ]
+        self.sub_bundles = [b for b in self.sub_bundles if b.user_loc in names]
+        return sorted(present - names), sorted(names - present)
 
     def possible_files_as_posix(self) -> Generator[str, None, None]:
         """

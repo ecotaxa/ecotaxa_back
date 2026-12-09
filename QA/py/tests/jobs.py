@@ -1,7 +1,9 @@
+import shutil
 from typing import List
 
 from API_operations.CRUD.Jobs import JobCRUDService
 from DB.Job import DBJobStateEnum
+from FS.UserFilesDir import get_import_registry_dir
 from sqlalchemy import text
 
 from tests.api_wrappers import api_wait_for_stable_job, api_check_job_ok
@@ -50,6 +52,8 @@ def clear_all_jobs():
     with JobCRUDService() as sce:
         sce.session.execute(text("DELETE FROM job"))
         sce.session.commit()
+    # Their import locks go with them
+    shutil.rmtree(get_import_registry_dir(), ignore_errors=True)
 
 
 def get_pending_prediction_jobs(proj_id: int) -> List[int]:

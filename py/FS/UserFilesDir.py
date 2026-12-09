@@ -5,7 +5,7 @@
 import os
 import shutil
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from starlette.datastructures import UploadFile
 
@@ -24,6 +24,7 @@ from helpers.CustomException import UnprocessableEntityException
 from helpers.httpexception import (
     DETAIL_EXTRACTION_IN_PROGRESS,
     DETAIL_FILE_PROTECTED,
+    DETAIL_IMPORT_IN_PROGRESS,
     DETAIL_NOTHING_DONE,
 )
 
@@ -62,6 +63,7 @@ class UserFilesDirectory(object):
         self.ensure_exists(base_path)
         if path is not None:
             assert path.endswith(name)
+            self._not_importing_throw(path[: -len(name)], around=True)
             base_path /= path[: -len(name)]
             self.ensure_exists(base_path)
         source_path = base_path.absolute().joinpath(name.lstrip(os.path.sep))
@@ -125,6 +127,26 @@ class UserFilesDirectory(object):
             )
         return any(a_staging in abs_path.parents for a_staging in stagings)
 
+    def is_importing(
+        self, path: str, around: bool = False, but_job: Optional[int] = None
+    ) -> bool:
+        """
+        Whether path is, or is inside, a folder an import job reads from.
+        With around, also whether path holds such a folder.
+        """
+        abs_path = self._root_path.joinpath(path.lstrip(os.path.sep)).absolute()
+        return any(
+            a_lock == abs_path
+            or a_lock in abs_path.parents
+            or (around and abs_path in a_lock.parents)
+            for a_job, a_lock in import_locks().items()
+            if a_job != but_job
+        )
+
+    def _not_importing_throw(self, path: str, around: bool = False) -> None:
+        if self.is_importing(path, around):
+            raise UnprocessableEntityException(DETAIL_IMPORT_IN_PROGRESS)
+
     def _no_extraction_inside_throw(self, path: str) -> None:
         """Moving or removing such a folder would take the extraction in progress away"""
         if self.has_extraction_in_progress(path):
@@ -134,6 +156,8 @@ class UserFilesDirectory(object):
         self._is_trash_dir_throw(source_name)
         self._is_trash_dir_throw(dest_name)
         self._no_extraction_inside_throw(source_name)
+        self._not_importing_throw(source_name, around=True)
+        self._not_importing_throw(dest_name)
         source_path: Path = self._root_path.joinpath(source_name.lstrip(os.path.sep))
         dest_path: Path = self._root_path.joinpath(dest_name.lstrip(os.path.sep))
         self.ensure_exists(dest_path.parent)
@@ -158,10 +182,12 @@ class UserFilesDirectory(object):
                 pathtoremove = self._root_path.joinpath(path)
                 path += os.path.sep
             for item in os.listdir(pathtoremove):
-                if item.startswith(PROGRESS_PREFIX) or self.has_extraction_in_progress(
-                    path + item
+                if (
+                    item.startswith(PROGRESS_PREFIX)
+                    or self.has_extraction_in_progress(path + item)
+                    or self.is_importing(path + item, around=True)
                 ):
-                    continue  # An extraction in progress stays where it is
+                    continue  # An extraction or import in progress stays where it is
                 if (
                     pathtoremove.joinpath(item).is_file()
                     or item != self.trash_directory
@@ -170,6 +196,7 @@ class UserFilesDirectory(object):
             return
         self._is_trash_dir_throw(path)
         self._no_extraction_inside_throw(path)
+        self._not_importing_throw(path, around=True)
         source_path: Path = self._root_path.joinpath(path.lstrip(os.path.sep))
         # send to trash if not in trash
         if not path.startswith(self.trash_directory + os.path.sep):
@@ -217,6 +244,7 @@ class UserFilesDirectory(object):
     def create(self, path: str) -> str:
         # Cannot create directly in trash
         self._is_trash_dir_throw(path[0 : len(self.trash_directory + os.path.sep)])
+        self._not_importing_throw(path)
         source_path: Path = self._root_path.joinpath(path.lstrip(os.path.sep))
         if source_path.exists():
             raise UnprocessableEntityException(DETAIL_NOTHING_DONE)
@@ -235,6 +263,35 @@ class UserFilesDirectory(object):
 def get_unpack_registry_dir() -> Path:
     """Where unpackings in progress are registered, shared by all server processes."""
     return Path(get_tus_files_dir(), ".unpacking")
+
+
+def get_import_registry_dir() -> Path:
+    """Where the folders read by import jobs are registered, one file per job."""
+    return Path(get_tus_files_dir(), ".importing")
+
+
+def lock_for_import(job_id: int, path: Path) -> None:
+    """No change in path from My Files until unlock_for_import."""
+    registry = get_import_registry_dir()
+    registry.mkdir(parents=True, exist_ok=True)
+    tmp = registry / f"{job_id}.tmp"
+    tmp.write_text(str(path.absolute()))
+    tmp.replace(registry / f"{job_id}.lock")
+
+
+def unlock_for_import(job_id: int) -> None:
+    (get_import_registry_dir() / f"{job_id}.lock").unlink(missing_ok=True)
+
+
+def import_locks() -> Dict[int, Path]:
+    """Locked folders per job id. Best effort: an unreadable entry is ignored."""
+    ret = {}
+    for an_entry in get_import_registry_dir().glob("*.lock"):
+        try:
+            ret[int(an_entry.stem)] = Path(an_entry.read_text())
+        except (OSError, ValueError):
+            pass
+    return ret
 
 
 def sweep_stale_unpacks() -> int:
