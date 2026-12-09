@@ -4130,6 +4130,91 @@ UPDATE alembic_version SET version_num='3b876b1e9eea' WHERE alembic_version.vers
 
 COMMIT;
 
+BEGIN;
+
+-- Running upgrade e68bf28d2613 -> c593af18f13a
+
+UPDATE alembic_version SET version_num='c593af18f13a' WHERE alembic_version.version_num = 'e68bf28d2613';
+
+COMMIT;
+
+BEGIN;
+
+-- Running upgrade c593af18f13a -> 6a457fe960c1
+
+-- SQL port of the "match by instrument" rules of new_cnns_for_ecotaxa.R, applied only to the projects
+-- without CNN network (NULL or blank cnn_network_id) as they are in the DB at upgrade time.
+-- Projects with a network keep it, and their CNN features, untouched.
+-- Using the networks really available (MODELSAREA) and the instrument "clear" network, i.e. the only
+-- available network whose name starts with the instrument id (case and punctuation apart), a project gets:
+--  - the network chosen by the R rules, if available;
+--  - else the clear network, if any;
+--  - else nothing, it stays without network.
+-- Every change is logged in projects_cnn_reassign_log (kept for audit/downgrade, to drop later).
+CREATE TABLE projects_cnn_reassign_log (
+    projid INTEGER NOT NULL PRIMARY KEY,
+    instrument_id VARCHAR(32),
+    old_cnn_network_id VARCHAR(50),
+    r_cnn_network_id VARCHAR(50),
+    new_cnn_network_id VARCHAR(50)
+);
+
+INSERT INTO projects_cnn_reassign_log (projid, instrument_id, old_cnn_network_id, r_cnn_network_id,
+                                       new_cnn_network_id)
+WITH avail(network) AS (VALUES ('UVP5HD-2024-01'), ('UVP5SD-2024-01'), ('flowcam'), ('flowcam_colour_beta_2025-04-28'), ('flowcam_macro_2024-04'), ('flowcam_no_scalebar'), ('ifcb'), ('ifcb_crop_18px'), ('isiis'), ('lisst_holo_2026-06'), ('loki_2024-04'), ('planktoscope_2022-09'), ('uvp6_beta_2022-01-26'), ('zoocam_2022-04-06'), ('zooscan')),
+     clear AS (SELECT ins.instrument_id, min(avail.network) AS network
+                 FROM instrument ins
+                 JOIN avail
+                   ON lower(regexp_replace(avail.network, '[^a-zA-Z0-9]', '', 'g'))
+                          LIKE lower(regexp_replace(ins.instrument_id, '[^a-zA-Z0-9]', '', 'g')) || '%'
+                WHERE regexp_replace(ins.instrument_id, '[^a-zA-Z0-9]', '', 'g') <> ''
+                GROUP BY ins.instrument_id
+               HAVING count(*) = 1),
+     prj AS (SELECT projid,
+                    instrument_id,
+                    cnn_network_id AS old_cnn
+               FROM projects
+              WHERE NULLIF(btrim(cnn_network_id), '') IS NULL),
+     r AS (SELECT prj.*,
+                  CASE instrument_id
+                      -- match by instrument
+                      WHEN 'FlowCam' THEN 'flowcam'
+                      WHEN 'IFCB' THEN 'ifcb'
+                      WHEN 'ISIIS' THEN 'isiis'
+                      WHEN 'PlanktoScope' THEN 'planktoscope_2022-09'
+                      WHEN 'UVP5HD' THEN 'UVP5HD-2024-01'
+                      WHEN 'UVP5SD' THEN 'UVP5SD-2024-01'
+                      WHEN 'UVP6' THEN 'uvp6_beta_2022-01-26'
+                      WHEN 'ZooCam' THEN 'zoocam_2022-04-06'
+                      WHEN 'Zooscan' THEN 'zooscan'
+                      END AS r_cnn
+             FROM prj),
+     new AS (SELECT r.*,
+                    CASE
+                        -- R choice available
+                        WHEN r_cnn IN (SELECT network FROM avail) THEN r_cnn
+                        -- else the clear one, if any
+                        ELSE clear.network
+                        END AS new_cnn
+               FROM r
+               LEFT JOIN clear ON clear.instrument_id = r.instrument_id)
+SELECT projid,
+       instrument_id,
+       old_cnn,
+       r_cnn,
+       new_cnn
+  FROM new
+ WHERE new_cnn IS NOT NULL;
+
+UPDATE projects prj
+   SET cnn_network_id = log.new_cnn_network_id
+  FROM projects_cnn_reassign_log log
+ WHERE prj.projid = log.projid;
+
+UPDATE alembic_version SET version_num='6a457fe960c1' WHERE alembic_version.version_num = 'c593af18f13a';
+
+COMMIT;
+
 ------- Leave on tail
 
 ALTER TABLE alembic_version REPLICA IDENTITY FULL;
