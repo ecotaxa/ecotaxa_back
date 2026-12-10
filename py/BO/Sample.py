@@ -145,7 +145,7 @@ class SampleMapPoints(object):
         south: Optional[float],
         west: Optional[float],
         east: Optional[float],
-        own_ids: ProjectIDListT = (),
+        own_ids: Sequence[int] = (),
     ):
         self._session = session
         self.prj_ids = prj_ids

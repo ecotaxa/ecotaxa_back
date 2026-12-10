@@ -5,7 +5,7 @@
 #
 # The 3 (soon 2) entities under Project and grouping Objects
 #
-from typing import Optional, List
+from typing import Optional, List, Sequence
 
 from API_operations.helpers.Service import Service
 from BO.Acquisition import (
@@ -106,7 +106,7 @@ class SamplesService(Service):
         east: Optional[float],
         max_samples: int,
         cell_size: float,
-        own_ids: ProjectIDListT = (),
+        own_ids: Sequence[int] = (),
     ) -> List[SampleMapPoint]:
         # Same security check as search: many projects, constant number of queries, recent projects unchanged
         if current_user_id is None:
