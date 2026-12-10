@@ -1308,6 +1308,21 @@ def _count_verification_mails(monkeypatch):
     return sent
 
 
+def _count_activation_requests(monkeypatch):
+    # the mails asking the users administrators to activate an account
+    from API_operations.helpers.UserValidation import UserValidation
+
+    asked = []
+    orig = UserValidation.request_activate_user
+
+    def counting(self, user, *args, **kwargs):
+        asked.append(user.id)
+        return orig(self, user, *args, **kwargs)
+
+    monkeypatch.setattr(UserValidation, "request_activate_user", counting)
+    return asked
+
+
 def _set_user_dates(db_user_id, status_hours_ago, mail_hours_ago):
     from API_operations.CRUD.Users import UserService
     from DB.User import User
@@ -1336,6 +1351,7 @@ def test_login_resends_verification_mail(monkeypatch, fastapi, validation):
     # again when logging in with the right password, at most once per hour.
     get_last_token = set_config_on(monkeypatch, validation)
     sent = _count_verification_mails(monkeypatch)
+    asked = _count_activation_requests(monkeypatch)
     email = "auto_resend_%s@test.org" % validation
     password = "Password123!"
     db_user_id = create_db_user(
@@ -1356,6 +1372,8 @@ def test_login_resends_verification_mail(monkeypatch, fastapi, validation):
     )
     assert rsp.status_code == 200
     assert sent == [email]
+    # with account validation, the users administrators are asked at the profile change
+    assert asked == ([db_user_id] if validation == "on" else [])
 
     # less than one hour later: nothing sent, the caller is told so
     rsp = _login(fastapi, email, password)
@@ -1400,6 +1418,64 @@ def test_login_resends_verification_mail(monkeypatch, fastapi, validation):
     res_user = {"mail_status": True, "status": expected_status}
     assert verify_user(fastapi, db_user_id, ADMIN_AUTH, res_user) == []
     assert sent == [email, email]
+    # with account validation, the confirmed email asks the users administrators again
+    assert asked == ([db_user_id, db_user_id] if validation == "on" else [])
+
+
+@pytest.mark.parametrize("validation", ["on", "off"])
+@pytest.mark.parametrize("mail_hours_ago", [3, None])
+def test_login_sends_verification_mail_unknown_mail_status(
+    monkeypatch, fastapi, validation, mail_hours_ago
+):
+    # An inactive account with an unknown email status (legacy) gets the verification mail at
+    # login: its email status becomes not verified, then the once per hour rule applies.
+    get_last_token = set_config_on(monkeypatch, validation)
+    sent = _count_verification_mails(monkeypatch)
+    asked = _count_activation_requests(monkeypatch)
+    email = "unknown_mail_status_%s_%s@test.org" % (validation, mail_hours_ago)
+    password = "Password123!"
+    db_user_id = create_db_user(
+        email=email,
+        name="Unknown mail status %s %s" % (validation, mail_hours_ago),
+        password=password,
+        status=UserStatus.inactive.value,
+        mail_status=None,
+    )
+    _set_user_dates(db_user_id, 3, mail_hours_ago)
+    rsp = _login(fastapi, email, password)
+    assert rsp.status_code == 401
+    assert rsp.json()["detail"][0] == {
+        "id": db_user_id,
+        "status": UserStatus.inactive.value,
+        "mail_status": False,
+        "verification_mail_sent": True,
+    }
+    assert sent == [email]
+    assert verify_user(fastapi, db_user_id, ADMIN_AUTH, {"mail_status": False}) == []
+    # less than one hour later: nothing sent
+    rsp = _login(fastapi, email, password)
+    assert rsp.json()["detail"][0]["verification_mail_sent"] is False
+    assert sent == [email]
+    assert asked == []
+
+    # the link verifies the email; without account validation it also activates,
+    # with it the users administrators are asked to activate
+    user_confirm_email(
+        fastapi,
+        email,
+        ref_json={"password": password},
+        url=URL_ACTIVATE_USER.format(user_id=db_user_id, status="n"),
+        password=password,
+        token=get_last_token(),
+        expected_rsp_code=200,
+        expected_login_code=200 if validation == "off" else None,
+    )
+    expected_status = (
+        UserStatus.active.value if validation == "off" else UserStatus.inactive.value
+    )
+    res_user = {"mail_status": True, "status": expected_status}
+    assert verify_user(fastapi, db_user_id, ADMIN_AUTH, res_user) == []
+    assert asked == ([db_user_id] if validation == "on" else [])
 
 
 @pytest.mark.parametrize("validation", ["on", "off"])
@@ -1410,8 +1486,6 @@ def test_login_resends_verification_mail(monkeypatch, fastapi, validation):
         (UserStatus.inactive.value, False, 2, 3),
         # deactivated by an administrator, no verification mail ever sent
         (UserStatus.inactive.value, False, 2, None),
-        # legacy account, email status unknown
-        (UserStatus.inactive.value, None, 3, 3),
         # blocked stays blocked
         (UserStatus.blocked.value, False, 3, 3),
     ],

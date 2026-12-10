@@ -593,18 +593,22 @@ class UserService(Service):
         """
         At login with the right password, an account deactivated because its email is not
         verified gets the verification mail again, at most once per SHORT_TOKEN_AGE hour.
+        An inactive account with an unknown email status (NULL, legacy) gets it as well: its
+        email status becomes not verified, then the same rule applies.
         :return: None if the rule does not apply, True if the mail was sent now,
             False if the previous one is too recent.
         """
         if self.verify_email is not True or self._uservalidation is None:
             return None
         user: Optional[User] = self.session.get(User, user_id)
-        if (
-            user is None
-            or user.status != UserStatus.inactive.value
-            or user.mail_status is not False  # NULL = legacy account, no action
-            or not self._deactivated_by_email_rule(user)
-        ):
+        if user is None or user.status != UserStatus.inactive.value:
+            return None
+        if user.mail_status is None:
+            # unknown email status: why the account is inactive can't be told, it is verified now
+            user.mail_status = False
+            self._send_verification_mail(user)
+            return True
+        if user.mail_status is not False or not self._deactivated_by_email_rule(user):
             return None
         if not self._verification_mail_due(user):
             return False
@@ -1485,6 +1489,8 @@ class UserService(Service):
                 detail=[DETAIL_NOTHING_DONE],
             )
         pending_email = self._pending_email_from_token(user, token)
+        # the link verified the email of an account left inactive
+        confirmed_inactive = False
         if pending_email is not None:
             update_src, add_cols = self._confirm_pending_email_throw(
                 user, update_src, pending_email, password
@@ -1495,6 +1501,10 @@ class UserService(Service):
                 user, update_src, token, password
             )
             cols_to_upd.extend(add_cols)
+            confirmed_inactive = (
+                update_src.mail_status is True
+                and update_src.status == UserStatus.inactive.value
+            )
         elif self.account_validation is True and user.mail_status is True:
             # mail_status is True and account_validation is True
             if user.status == UserStatus.pending.value:
@@ -1525,8 +1535,10 @@ class UserService(Service):
                 update_src,
                 cols_to_upd=cols_to_upd,
             )
-        if pending_email is not None and self.account_validation is True:
-            # send activation request to users administrators
+        if (
+            pending_email is not None or confirmed_inactive
+        ) and self.account_validation is True:
+            # send activation request to users administrators: the email is confirmed
             self._conditional_validation(
                 user,
                 ask_activate=True,
