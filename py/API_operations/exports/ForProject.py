@@ -1092,11 +1092,8 @@ class ProjectExport(JobServiceBase):
                 taxa_hierarchy,
             )
             without_zeroes.extend(not_presents)
-            without_zeroes.sort(
-                key=lambda a_row: tuple(
-                    [a_row[id_col] for id_col in out_id_cols + ["annotation_category"]]
-                )
-            )
+            # No sort here: status and category are None for unclassified objects, and the
+            # caller sorts the merged rows with a None-safe key before writing them.
             row_src: IterableRowsT = without_zeroes
         else:
             # We can write the query output
