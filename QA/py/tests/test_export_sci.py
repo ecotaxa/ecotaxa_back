@@ -582,3 +582,70 @@ def test_export_abundances_filtered_by_sample(fastapi):
     download_and_check(
         fastapi, job_id, "abundances_by_sample_filtered_on_sample", only_hdr=True
     )
+
+
+def test_export_abundances_with_unclassified(fastapi):
+    """
+    Unclassified objects have NULL status and category. Mixed with classified ones in the
+    same sampling unit, the by-sample/by-subsample summary used to fail sorting None with str.
+    """
+    from tests.test_classification import OBJECT_SET_REVERT_URL
+
+    path = str(DATA_DIR / "ref_exports" / "bak_all_images")
+    prj_id = do_test_import(fastapi, "TSV sci export with unclassified", path=path)
+    set_formulae_in_project(fastapi, prj_id, uvp_formulae)
+
+    # Erase all classifications from import: every object becomes unclassified
+    url = OBJECT_SET_REVERT_URL.format(project_id=prj_id, dry_run=False, tgt_usr="")
+    rsp = fastapi.post(url, headers=ADMIN_AUTH, json={})
+    assert rsp.status_code == status.HTTP_200_OK
+
+    # Validate one object out of two, the others stay unclassified
+    obj_ids = _prj_query(fastapi, CREATOR_AUTH, prj_id)
+    some_ids = obj_ids[::2]
+    rsp = fastapi.post(
+        OBJECT_SET_CLASSIFY_URL,
+        headers=ADMIN_AUTH,
+        json={
+            "target_ids": some_ids,
+            "classifications": [45072 for _obj in some_ids],
+            "wanted_qualification": "V",
+        },
+    )
+    assert rsp.status_code == status.HTTP_200_OK
+
+    for summarise_by in ("sample", "acquisition"):
+        req_and_filters = {
+            "filters": {},
+            "request": {"project_id": prj_id, "summarise_by": summarise_by},
+        }
+        rsp = fastapi.post(
+            OBJECT_SET_SUMMARY_EXPORT_URL, headers=ADMIN_AUTH, json=req_and_filters
+        )
+        assert rsp.status_code == status.HTTP_200_OK
+        job_id = get_job_and_wait_until_ok(fastapi, rsp)
+
+        rsp = fastapi.get(JOB_DOWNLOAD_URL.format(job_id=job_id), headers=ADMIN_AUTH)
+        assert rsp.status_code == status.HTTP_200_OK
+        lines = rsp.content.decode("utf-8").splitlines()
+        hdr = lines[0].split("\t")
+        rows = [dict(zip(hdr, a_line.split("\t"))) for a_line in lines[1:]]
+        unclassified = [r for r in rows if r["annotation_category"] == ""]
+        classified = [r for r in rows if r["annotation_category"] != ""]
+        assert [r for r in unclassified if r["count"] != "0"], summarise_by
+        assert [r for r in classified if r["count"] != "0"], summarise_by
+        # Real (non zero-filled) unclassified rows have no status either
+        wrong = [
+            r
+            for r in unclassified
+            if r["count"] != "0" and r["annotation_status"] != ""
+        ]
+        assert not wrong, wrong
+        # Rows are sorted on the id columns then the category, empty (NULL) values last
+        sort_cols = [
+            c
+            for c in hdr
+            if c in ("sample_id", "acq_id", "annotation_status", "annotation_category")
+        ]
+        keys = [tuple((r[c] == "", r[c]) for c in sort_cols) for r in rows]
+        assert keys == sorted(keys), summarise_by
