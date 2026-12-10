@@ -788,7 +788,7 @@ class SamplesSearchReq(BaseModel):
 class SampleMapPointsReq(BaseModel):
     """
     The located samples of projects for a map: every sample when they are few, else grouped
-    by latitude/longitude rounded to a number of decimals.
+    by cells of a latitude/longitude grid.
     """
 
     project_ids: str = Field(
@@ -810,6 +810,13 @@ class SampleMapPointsReq(BaseModel):
     east: Optional[float] = Field(
         default=None, title="East", description="Max longitude, none for no limit."
     )
+    own_project_ids: Optional[str] = Field(
+        default=None,
+        title="Own project Ids",
+        description="The projects of the user, among project_ids, separated by non-num char. "
+        "Their samples are counted apart, in nb_own.",
+        examples=["55"],
+    )
     max_samples: int = Field(
         default=2000,
         ge=0,
@@ -817,21 +824,27 @@ class SampleMapPointsReq(BaseModel):
         title="Max samples",
         description="Up to this number of matching samples, every sample is returned, else they are grouped.",
     )
-    precision: int = Field(
+    cell_size: float = Field(
         default=1,
-        ge=0,
-        le=4,
-        title="Precision",
-        description="Number of decimals of the rounded latitude/longitude, when grouped.",
+        gt=0,
+        le=180,
+        title="Cell size",
+        description="Size in degrees of the latitude/longitude cells of the grid, when grouped. "
+        "The cells are aligned on multiples of it.",
     )
 
 
 class SampleMapPointModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    lat: float = Field(title="Latitude", description="Of the sample, or rounded for a group.")
-    lon: float = Field(title="Longitude", description="Of the sample, or rounded for a group.")
+    lat: float = Field(title="Latitude", description="Of the sample, or the mean of the group's ones.")
+    lon: float = Field(title="Longitude", description="Of the sample, or the mean of the group's ones.")
     nb_samples: int = Field(title="Number of samples", description="1 for a single sample.")
+    nb_own: int = Field(
+        default=0,
+        title="Number of own samples",
+        description="Among nb_samples, the ones of the own projects.",
+    )
     sample_id: SampleIDT = Field(
         title="Sample id", description="The sample, or the lowest sample id of the group."
     )

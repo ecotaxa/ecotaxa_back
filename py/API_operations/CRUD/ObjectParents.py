@@ -105,15 +105,18 @@ class SamplesService(Service):
         west: Optional[float],
         east: Optional[float],
         max_samples: int,
-        precision: int,
+        cell_size: float,
+        own_ids: ProjectIDListT = (),
     ) -> List[SampleMapPoint]:
         # Same security check as search: many projects, constant number of queries, recent projects unchanged
         if current_user_id is None:
             RightsBO.anonymous_wants_read_all(self.ro_session, project_ids)
         else:
             RightsBO.user_wants_read_all(self.session, current_user_id, project_ids)
-        points = SampleMapPoints(self.ro_session, project_ids, north, south, west, east)
-        return points.points(max_samples, precision)
+        points = SampleMapPoints(
+            self.ro_session, project_ids, north, south, west, east, own_ids
+        )
+        return points.points(max_samples, cell_size)
 
     def read_taxo_stats(
         self, current_user_id: Optional[UserIDT], sample_ids: SampleIDListT

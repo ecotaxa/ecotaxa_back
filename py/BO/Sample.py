@@ -119,7 +119,7 @@ class DescribedSampleSet(object):
 @dataclass()
 class SampleMapPoint:
     """
-    A point of the samples map: one sample, or the samples of a lat/lon grid cell.
+    A point of the samples map: one sample, or the samples of a lat/lon grid cell at their mean position.
     """
 
     lat: float
@@ -127,12 +127,14 @@ class SampleMapPoint:
     nb_samples: int
     sample_id: SampleIDT
     project_ids: List[int]
+    # among nb_samples, the ones of the own projects
+    nb_own: int = 0
 
 
 class SampleMapPoints(object):
     """
     The located samples of a set of projects, inside an optional lat/lon box, for a map.
-    Every sample when they are few, else grouped by lat/lon rounded to a number of decimals.
+    Every sample when they are few, else grouped by cells of a lat/lon grid.
     """
 
     def __init__(
@@ -143,10 +145,13 @@ class SampleMapPoints(object):
         south: Optional[float],
         west: Optional[float],
         east: Optional[float],
+        own_ids: ProjectIDListT = (),
     ):
         self._session = session
         self.prj_ids = prj_ids
         self.north, self.south, self.west, self.east = north, south, west, east
+        # the projects of which samples are counted apart
+        self.own_ids = own_ids
 
     def _where(self) -> Tuple[str, Dict[str, Any]]:
         """The common filter: projects, coordinates present, inside the box. A missing bound doesn't filter."""
@@ -175,37 +180,47 @@ class SampleMapPoints(object):
                 params["east"] = self.east
         return " AND ".join(conds), params
 
-    def points(self, max_samples: int, precision: int) -> List[SampleMapPoint]:
+    def points(self, max_samples: int, cell_size: float) -> List[SampleMapPoint]:
         """
-        Every sample if they are at most max_samples, else one point per cell of lat/lon rounded
-        to precision decimals, with its number of samples, its lowest sample id and its projects.
+        Every sample if they are at most max_samples, else one point per cell of a lat/lon grid of cell_size
+        degrees, aligned on its multiples: at the mean position of its samples, with their number, the lowest
+        sample id and their projects.
         """
         if len(self.prj_ids) == 0:
             return []
         where, params = self._where()
+        params["own"] = list(self.own_ids)
         nb = self._session.execute(
             text("SELECT count(*) FROM samples WHERE " + where), params
         ).scalar_one()
         if nb <= max_samples:
             sql = (
-                "SELECT latitude, longitude, 1, sampleid, ARRAY[projid]"
+                "SELECT latitude, longitude, 1, sampleid, ARRAY[projid],"
+                "       (projid = ANY(:own))::int"
                 "  FROM samples WHERE " + where + " ORDER BY sampleid"
             )
         else:
-            params["prec"] = precision
+            params["cell"] = cell_size
             sql = (
-                "SELECT round(latitude::numeric, :prec)::float8,"
-                "       round(longitude::numeric, :prec)::float8,"
+                "SELECT avg(latitude)::float8, avg(longitude)::float8,"
                 "       count(*), min(sampleid),"
-                "       array_agg(DISTINCT projid ORDER BY projid)"
-                "  FROM samples WHERE " + where + " GROUP BY 1, 2 ORDER BY 4"
+                "       array_agg(DISTINCT projid ORDER BY projid),"
+                "       count(*) FILTER (WHERE projid = ANY(:own))"
+                "  FROM samples WHERE "
+                + where
+                + " GROUP BY floor(latitude / :cell), floor(longitude / :cell) ORDER BY 4"
             )
         res = self._session.execute(text(sql), params)
         return [
             SampleMapPoint(
-                lat=lat, lon=lon, nb_samples=cnt, sample_id=sid, project_ids=list(prjs)
+                lat=lat,
+                lon=lon,
+                nb_samples=cnt,
+                sample_id=sid,
+                project_ids=list(prjs),
+                nb_own=own,
             )
-            for lat, lon, cnt, sid, prjs in res
+            for lat, lon, cnt, sid, prjs, own in res
         ]
 
 

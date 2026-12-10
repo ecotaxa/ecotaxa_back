@@ -3920,7 +3920,7 @@
           "samples"
         ],
         "summary":"Samples Map Points",
-        "description":"**Located samples of projects, for a map.**\n\nSamples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,\nevery sample is returned with `nb_samples` 1. Beyond, they are grouped by latitude and longitude rounded\nto `precision` decimals: one point per cell, with its number of samples, lowest sample id and projects.",
+        "description":"**Located samples of projects, for a map.**\n\nSamples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,\nevery sample is returned with `nb_samples` 1. Beyond, they are grouped in the cells of a latitude/longitude\ngrid of `cell_size` degrees: one point per cell, at the mean position of its samples, with their number,\nthe lowest sample id and the projects. `nb_own` counts, among them, the samples of `own_project_ids`.",
         "operationId":"samples_map_points",
         "requestBody":{
           "content":{
@@ -12090,17 +12090,23 @@
           "lat":{
             "type":"number",
             "title":"Latitude",
-            "description":"Of the sample, or rounded for a group."
+            "description":"Of the sample, or the mean of the group's ones."
           },
           "lon":{
             "type":"number",
             "title":"Longitude",
-            "description":"Of the sample, or rounded for a group."
+            "description":"Of the sample, or the mean of the group's ones."
           },
           "nb_samples":{
             "type":"integer",
             "title":"Number of samples",
             "description":"1 for a single sample."
+          },
+          "nb_own":{
+            "type":"integer",
+            "title":"Number of own samples",
+            "description":"Among nb_samples, the ones of the own projects.",
+            "default":0
           },
           "sample_id":{
             "type":"integer",
@@ -12158,6 +12164,13 @@
             "type":"number",
             "nullable":true
           },
+          "own_project_ids":{
+            "title":"Own project Ids",
+            "description":"The projects of the user, among project_ids, separated by non-num char. Their samples are counted apart, in nb_own.",
+            "example":"55",
+            "type":"string",
+            "nullable":true
+          },
           "max_samples":{
             "type":"integer",
             "maximum":20000.0,
@@ -12166,12 +12179,12 @@
             "description":"Up to this number of matching samples, every sample is returned, else they are grouped.",
             "default":2000
           },
-          "precision":{
-            "type":"integer",
-            "maximum":4.0,
-            "minimum":0.0,
-            "title":"Precision",
-            "description":"Number of decimals of the rounded latitude/longitude, when grouped.",
+          "cell_size":{
+            "type":"number",
+            "maximum":180.0,
+            "exclusiveMinimum":0.0,
+            "title":"Cell size",
+            "description":"Size in degrees of the latitude/longitude cells of the grid, when grouped. The cells are aligned on multiples of it.",
             "default":1
           }
         },
@@ -12180,7 +12193,7 @@
           "project_ids"
         ],
         "title":"SampleMapPointsReq",
-        "description":"The located samples of projects for a map: every sample when they are few, else grouped\nby latitude/longitude rounded to a number of decimals."
+        "description":"The located samples of projects for a map: every sample when they are few, else grouped\nby cells of a latitude/longitude grid."
       },
       "SampleModel":{
         "properties":{
