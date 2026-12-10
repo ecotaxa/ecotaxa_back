@@ -162,11 +162,17 @@ class LoginService(Service):
 
         user_qry = select(User)
         user_qry = user_qry.where(func.lower(User.email).__eq__(func.lower(username)))
-        if account_validation is True:
-            pass
-        else:
-            user_qry = user_qry.where(User.status == UserStatus.active.value)
         db_users = self.session.execute(user_qry).scalars().all()
+        if account_validation is not True:
+            # Some emails differ only by case: the active account wins, otherwise an
+            # inactive one may get its verification mail again (see below)
+            active_users = [u for u in db_users if u.status == UserStatus.active.value]
+            if len(active_users) > 0:
+                db_users = active_users
+            else:
+                db_users = [
+                    u for u in db_users if u.status == UserStatus.inactive.value
+                ]
         assert len(db_users) == 1, NOT_AUTHORIZED
         the_user: User = db_users[0]
         # verif even user is not active , in order to let modify email only if mail_status is False
@@ -185,9 +191,38 @@ class LoginService(Service):
             quality = UserQuality(user_id=the_user.id, password_strong=is_strong)
             self.session.add(quality)
         self.session.commit()
+        if the_user.status == UserStatus.inactive.value:
+            self._auto_verification_mail_throw(the_user)
         # throw exception if the user is not active
         self.verify_status_throw(the_user, account_validation)
         return the_user
+
+    @staticmethod
+    def _auto_verification_mail_throw(the_user: User) -> None:
+        """
+        An account deactivated because its email is not verified gets the verification
+        mail again, and the caller is told so (401) instead of a plain refusal.
+        """
+        # local import: Users imports this module
+        from API_operations.CRUD.Users import UserService
+
+        with UserService() as sce:
+            sent = sce.auto_verification_mail(the_user.id)
+        if sent is None:
+            return
+        from fastapi import HTTPException
+
+        raise HTTPException(
+            status_code=401,
+            detail=[
+                {
+                    "id": the_user.id,
+                    "status": the_user.status,
+                    "mail_status": False,
+                    "verification_mail_sent": sent,
+                }
+            ],
+        )
 
     #
     # Copy/paste/adapt from flask-security

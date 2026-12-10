@@ -578,17 +578,57 @@ class UserService(Service):
         user: Optional[User] = self.session.get(User, user_id)
         if user is None:
             raise HTTPException(status_code=422, detail=[NOT_FOUND])
-        now = DateTime.now_time()
         if (
             user.status == UserStatus.blocked.value
             or user.mail_status is True
-            or (
-                user.mail_status_date is not None
-                and now - user.mail_status_date.replace(tzinfo=timezone.utc)
-                < timedelta(hours=SHORT_TOKEN_AGE)
-            )
+            or not self._verification_mail_due(user)
         ):
             raise HTTPException(status_code=422, detail=[DETAIL_NOTHING_DONE])
+        self._send_verification_mail(user)
+
+    # Margin between the status and mail dates written by one email-rule deactivation
+    EMAIL_RULE_DATES_MARGIN = timedelta(seconds=5)
+
+    def auto_verification_mail(self, user_id: UserIDT) -> Optional[bool]:
+        """
+        At login with the right password, an account deactivated because its email is not
+        verified gets the verification mail again, at most once per SHORT_TOKEN_AGE hour.
+        :return: None if the rule does not apply, True if the mail was sent now,
+            False if the previous one is too recent.
+        """
+        if self.verify_email is not True or self._uservalidation is None:
+            return None
+        user: Optional[User] = self.session.get(User, user_id)
+        if (
+            user is None
+            or user.status != UserStatus.inactive.value
+            or user.mail_status is not False  # NULL = legacy account, no action
+            or not self._deactivated_by_email_rule(user)
+        ):
+            return None
+        if not self._verification_mail_due(user):
+            return False
+        self._send_verification_mail(user)
+        return True
+
+    def _deactivated_by_email_rule(self, user: User) -> bool:
+        """
+        The registration and the email rule deactivate and send the verification mail at
+        once, so the status did not change after the last verification mail. A users
+        administrator deactivating the account later is not undone by a verification mail.
+        """
+        if user.status_date is None or user.mail_status_date is None:
+            return False
+        return user.status_date <= user.mail_status_date + self.EMAIL_RULE_DATES_MARGIN
+
+    @staticmethod
+    def _verification_mail_due(user: User) -> bool:
+        return user.mail_status_date is None or DateTime.now_time() - user.mail_status_date.replace(
+            tzinfo=timezone.utc
+        ) >= timedelta(hours=SHORT_TOKEN_AGE)
+
+    def _send_verification_mail(self, user: User) -> None:
+        assert self._uservalidation is not None
         self._uservalidation.request_email_verification(
             user.email,
             self._get_assistance_email(),
@@ -597,8 +637,9 @@ class UserService(Service):
             user.email,
         )
         # date of the last verification mail
-        user.mail_status_date = now
+        user.mail_status_date = DateTime.now_time()
         self.session.commit()
+        logger.info("User [%s] : verification mail sent again", user.id)
 
     def set_status_state_user(
         self,

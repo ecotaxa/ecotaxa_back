@@ -1292,3 +1292,158 @@ def test_admin_resend_verification_mail(monkeypatch, fastapi, mail_status, valid
     assert fastapi.post(url, headers=USERS_ADMIN_AUTH).status_code == 422
     url = URL_RESEND_MAIL.format(user_id=999999)
     assert fastapi.post(url, headers=USERS_ADMIN_AUTH).status_code == 422
+
+
+def _count_verification_mails(monkeypatch):
+    from API_operations.helpers.UserValidation import UserValidation
+
+    sent = []
+    orig = UserValidation.request_email_verification
+
+    def counting(self, *args, **kwargs):
+        sent.append(args[0])
+        return orig(self, *args, **kwargs)
+
+    monkeypatch.setattr(UserValidation, "request_email_verification", counting)
+    return sent
+
+
+def _set_user_dates(db_user_id, status_hours_ago, mail_hours_ago):
+    from API_operations.CRUD.Users import UserService
+    from DB.User import User
+    from helpers import DateTime
+    from datetime import timedelta
+
+    now = DateTime.now_time()
+    with UserService() as sce:
+        usr = sce.session.get(User, db_user_id)
+        usr.status_date = (
+            None if status_hours_ago is None else now - timedelta(hours=status_hours_ago)
+        )
+        usr.mail_status_date = (
+            None if mail_hours_ago is None else now - timedelta(hours=mail_hours_ago)
+        )
+        sce.session.commit()
+
+
+def _login(fastapi, email, password):
+    return fastapi.post(LOGIN_URL, json={"username": email, "password": password})
+
+
+@pytest.mark.parametrize("validation", ["on", "off"])
+def test_login_resends_verification_mail(monkeypatch, fastapi, validation):
+    # An account deactivated because its email is not verified gets the verification mail
+    # again when logging in with the right password, at most once per hour.
+    get_last_token = set_config_on(monkeypatch, validation)
+    sent = _count_verification_mails(monkeypatch)
+    email = "auto_resend_%s@test.org" % validation
+    password = "Password123!"
+    db_user_id = create_db_user(
+        email=email, name="Auto resend %s" % validation, password=password, mail_status=False
+    )
+    # a major change deactivates the account and sends the first mail
+    ref_json = {
+        "id": db_user_id,
+        "email": email,
+        "name": "Auto resend renamed %s" % validation,
+        "organisation": "Test Org",
+        "country": "France",
+        "usercreationreason": "Test reason",
+    }
+    user_auth = {"Authorization": "Bearer " + str(db_user_id)}
+    rsp = fastapi.put(
+        USER_UPDATE_URL.format(user_id=db_user_id), headers=user_auth, json=ref_json
+    )
+    assert rsp.status_code == 200
+    assert sent == [email]
+
+    # less than one hour later: nothing sent, the caller is told so
+    rsp = _login(fastapi, email, password)
+    assert rsp.status_code == 401
+    assert rsp.json()["detail"][0] == {
+        "id": db_user_id,
+        "status": UserStatus.inactive.value,
+        "mail_status": False,
+        "verification_mail_sent": False,
+    }
+    assert sent == [email]
+    # wrong password: plain refusal, no mail
+    rsp = _login(fastapi, email, "Wrong123!")
+    assert rsp.status_code != 200
+    assert "verification_mail_sent" not in str(rsp.json())
+    assert sent == [email]
+
+    # more than one hour later: the mail is sent again
+    _set_user_dates(db_user_id, status_hours_ago=2, mail_hours_ago=2)
+    rsp = _login(fastapi, email, password)
+    assert rsp.status_code == 401
+    assert rsp.json()["detail"][0]["verification_mail_sent"] is True
+    assert sent == [email, email]
+    rsp = _login(fastapi, email, password)
+    assert rsp.json()["detail"][0]["verification_mail_sent"] is False
+    assert sent == [email, email]
+
+    # the link verifies the email; without account validation it also activates
+    user_confirm_email(
+        fastapi,
+        email,
+        ref_json={"password": password},
+        url=URL_ACTIVATE_USER.format(user_id=db_user_id, status="n"),
+        password=password,
+        token=get_last_token(),
+        expected_rsp_code=200,
+        expected_login_code=200 if validation == "off" else None,
+    )
+    expected_status = (
+        UserStatus.active.value if validation == "off" else UserStatus.inactive.value
+    )
+    res_user = {"mail_status": True, "status": expected_status}
+    assert verify_user(fastapi, db_user_id, ADMIN_AUTH, res_user) == []
+    assert sent == [email, email]
+
+
+@pytest.mark.parametrize("validation", ["on", "off"])
+@pytest.mark.parametrize(
+    "status, mail_status, status_hours_ago, mail_hours_ago",
+    [
+        # deactivated by a users administrator after the last verification mail
+        (UserStatus.inactive.value, False, 2, 3),
+        # deactivated by an administrator, no verification mail ever sent
+        (UserStatus.inactive.value, False, 2, None),
+        # legacy account, email status unknown
+        (UserStatus.inactive.value, None, 3, 3),
+        # blocked stays blocked
+        (UserStatus.blocked.value, False, 3, 3),
+    ],
+)
+def test_login_no_verification_mail(
+    monkeypatch,
+    fastapi,
+    validation,
+    status,
+    mail_status,
+    status_hours_ago,
+    mail_hours_ago,
+):
+    set_config_on(monkeypatch, validation)
+    sent = _count_verification_mails(monkeypatch)
+    email = "no_auto_resend_%s_%s_%s_%s@test.org" % (
+        validation,
+        status,
+        str(mail_status).lower(),
+        mail_hours_ago,
+    )
+    password = "Password123!"
+    db_user_id = create_db_user(
+        email=email,
+        name="No auto resend %s %s %s %s"
+        % (validation, status, mail_status, mail_hours_ago),
+        password=password,
+        status=status,
+        mail_status=mail_status,
+    )
+    _set_user_dates(db_user_id, status_hours_ago, mail_hours_ago)
+    rsp = _login(fastapi, email, password)
+    assert rsp.status_code != 200
+    assert "verification_mail_sent" not in str(rsp.json())
+    assert sent == []
