@@ -7,6 +7,7 @@ from starlette import status
 from tests.credentials import ADMIN_AUTH, USER_AUTH, ORDINARY_USER_USER_ID
 
 from providers.EDMO import EDMOFetcher, EDMOOrganization
+from providers.ROR import RORFetcher, ROROrganization
 
 ORGANIZATIONS_SEARCH_URL = "/organizations/search"
 ORGANIZATIONS_LIST_URL = "/organizations"
@@ -18,6 +19,12 @@ ORGANIZATION_UPDATE_URL = "/organizations/{organization_id}"
 def no_edmo(mocker):
     """No access to the real EDMO, nothing found there unless a test says otherwise"""
     return mocker.patch.object(EDMOFetcher, "_query", return_value=[])
+
+
+@pytest.fixture(autouse=True)
+def no_ror(mocker):
+    """No access to the real ROR, nothing found there unless a test says otherwise"""
+    return mocker.patch.object(RORFetcher, "_query", return_value={})
 
 
 def test_organizations_search(fastapi):
@@ -341,3 +348,110 @@ def test_organizations_edmo_search_registration_token(fastapi, mocker, monkeypat
     assert rsp.status_code == status.HTTP_200_OK
     assert rsp.json() == [{"code": 4962, "name": "Sorbonne University"}]
     search.assert_called_once_with("sorbonne")
+
+
+# -- ROR, looked up when EDMO has nothing ----------------------------------
+
+
+def test_organization_create_found_in_ror_by_name(fastapi, mocker):
+    found = mocker.patch.object(
+        RORFetcher,
+        "find_by_name",
+        return_value=[ROROrganization("02en5vm52", "ROR Named Université")],
+    )
+    org = _created_org(
+        fastapi,
+        {"id": -1, "name": "ror named universite", "directories": "orcid:x"},
+    )
+    found.assert_called_once_with("ror named universite")
+    assert org["name"] == "ROR Named Université"
+    assert org["directories"] == "ror:02en5vm52,orcid:x"
+
+
+def test_organization_create_found_in_ror_by_id(fastapi, mocker):
+    by_name = mocker.patch.object(RORFetcher, "find_by_name")
+    by_id = mocker.patch.object(
+        RORFetcher,
+        "get_by_id",
+        return_value=ROROrganization("05f82e368", "ROR Coded Institute"),
+    )
+    org = _created_org(
+        fastapi,
+        {"id": -1, "name": "ROR coded inst.", "directories": "ror:05f82e368"},
+    )
+    by_id.assert_called_once_with("05f82e368")
+    by_name.assert_not_called()
+    assert org["name"] == "ROR Coded Institute"
+    assert org["directories"] == "ror:05f82e368"
+
+
+def test_organization_create_edmo_first(fastapi, mocker):
+    # Found in EDMO: ROR is not asked
+    mocker.patch.object(
+        EDMOFetcher,
+        "find_by_name",
+        return_value=[EDMOOrganization(9905, "EDMO Before ROR Institute")],
+    )
+    ror = mocker.patch.object(RORFetcher, "find_by_name")
+    org = _created_org(
+        fastapi, {"id": -1, "name": "EDMO before ROR institute", "directories": None}
+    )
+    ror.assert_not_called()
+    assert org["directories"] == "edmo:9905"
+
+
+def test_organization_create_not_decided_by_ror(fastapi, mocker):
+    # Ambiguous in ROR, unknown id, or ROR unreachable: created as given
+    mocker.patch.object(
+        RORFetcher,
+        "find_by_name",
+        return_value=[
+            ROROrganization("02en5vm52", "ROR Twin"),
+            ROROrganization("05f82e368", "ROR TWIN"),
+        ],
+    )
+    org = _created_org(fastapi, {"id": -1, "name": "ROR twin", "directories": None})
+    assert (org["name"], org["directories"]) == ("ROR twin", None)
+    org = _created_org(
+        fastapi,
+        {"id": -1, "name": "ROR unknown id inst", "directories": "ror:04vjfp916"},
+    )
+    assert (org["name"], org["directories"]) == (
+        "ROR unknown id inst",
+        "ror:04vjfp916",
+    )
+
+
+ORGANIZATIONS_ROR_SEARCH_URL = "/organizations/ror_search"
+
+
+def test_organizations_ror_search(fastapi, mocker, monkeypatch):
+    from API_operations.helpers.UserValidation import UserValidation, ActivationType
+    from tests.test_users_with_validation import set_config_on
+
+    search = mocker.patch.object(
+        RORFetcher,
+        "search",
+        return_value=[ROROrganization("02en5vm52", "Sorbonne Université")],
+    )
+    expected = [{"ror_id": "02en5vm52", "name": "Sorbonne Université"}]
+    # Needs a logged user, or a registration token
+    rsp = fastapi.get(ORGANIZATIONS_ROR_SEARCH_URL, params={"name": "sorbonne"})
+    assert rsp.status_code == status.HTTP_403_FORBIDDEN
+    search.assert_not_called()
+    rsp = fastapi.get(
+        ORGANIZATIONS_ROR_SEARCH_URL, headers=USER_AUTH, params={"name": "sorbonne"}
+    )
+    assert rsp.status_code == status.HTTP_200_OK
+    assert rsp.json() == expected
+    search.assert_called_once_with("sorbonne")
+    set_config_on(monkeypatch)
+    params = {"name": "sorbonne", "token": "bogus"}
+    rsp = fastapi.get(ORGANIZATIONS_ROR_SEARCH_URL, params=params)
+    assert rsp.status_code == status.HTTP_403_FORBIDDEN
+    params["token"] = UserValidation()._generate_token(
+        "new@plankton.org", action=ActivationType.create.value
+    )
+    rsp = fastapi.get(ORGANIZATIONS_ROR_SEARCH_URL, params=params)
+    assert rsp.status_code == status.HTTP_200_OK
+    assert rsp.json() == expected

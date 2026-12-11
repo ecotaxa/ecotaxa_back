@@ -48,6 +48,7 @@ from API_models.crud import (
     GuestModel,
     OrganizationModel,
     EDMOOrganizationModel,
+    ROROrganizationModel,
     CollectionModel,
     CollectionAggregatedRsp,
     CreateCollectionReq,
@@ -849,6 +850,39 @@ def search_edmo_organizations(
 
 
 @app_router.get(
+    "/organizations/ror_search",
+    operation_id="search_ror_organizations",
+    tags=["organizations"],
+    response_model=List[ROROrganizationModel],
+)
+def search_ror_organizations(
+    name: str = Query(
+        ...,
+        title="Name",
+        description="Part of the name, at least 3 characters, case-insensitive.",
+        examples=["sorbonne"],
+    ),
+    token: Optional[str] = Query(
+        default=None,
+        title="Token",
+        description="token in the url to validate request",
+    ),
+    current_user: Optional[int] = Depends(get_optional_current_user),
+) -> List[ROROrganizationModel]:
+    """
+    **Search for organizations in ROR** (Research Organization Registry), returns their ROR id and official name.
+
+    Meant for suggesting an official organization when creating a new one, when it is not in EDMO. Empty list if ROR is not reachable.
+
+    🔒 Any logged user, or an unlogged user creating an account, with the token received by email.
+    """
+    with OrganizationService() as sce:
+        with RightsThrower():
+            found = sce.search_ror(current_user, name, token)
+    return [ROROrganizationModel(ror_id=org.ror_id, name=org.name) for org in found]
+
+
+@app_router.get(
     "/organizations",
     operation_id="get_organizations",
     tags=["organizations"],
@@ -912,6 +946,9 @@ def create_organization(
 
     For these last two, an organization they created before and that no person nor collection uses yet
     is replaced by the new one.
+
+    The organization is looked up in EDMO, else in ROR, by the code in its directories or by its exact
+    name: when found, it gets the official name and the edmo:<code> or ror:<id> reference.
     """
     with OrganizationService() as sce:
         with ValidityThrower(), RightsThrower():

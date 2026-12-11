@@ -3,7 +3,7 @@
 # Copyright (C) 2025  Picheral, Colin, Irisson (UPMC-CNRS)
 #
 
-from typing import Optional, List, Sequence
+from typing import Optional, List, Sequence, Tuple
 
 from fastapi import HTTPException
 from sqlalchemy import exists
@@ -27,6 +27,7 @@ from helpers.httpexception import (
     DETAIL_CANT_CHECK_VALIDITY,
 )
 from providers.EDMO import EDMOFetcher, EDMOOrganization
+from providers.ROR import RORFetcher, ROROrganization
 from .Users import UserService
 from ..helpers.Service import Service
 from ..helpers.UserValidation import ActivationType
@@ -36,25 +37,40 @@ logger = get_logger(__name__)
 # Organization directories are comma-separated "<directory>:<code>", e.g. "edmo:1278"
 DIRECTORIES_SEP = ","
 EDMO_PREFIX = PeopleOrganizationDirectory.edmo.name + ":"
+ROR_PREFIX = PeopleOrganizationDirectory.ror.name + ":"
+
+
+def code_from_directories(directories: Optional[str], prefix: str) -> Optional[str]:
+    """The code of the directory with this prefix, e.g. "edmo:", in directories, if any"""
+    for an_entry in (directories or "").split(DIRECTORIES_SEP):
+        an_entry = an_entry.strip()
+        if an_entry.startswith(prefix) and an_entry[len(prefix) :] != "":
+            return an_entry[len(prefix) :]
+    return None
+
+
+def directories_with(directories: Optional[str], prefix: str, code: str) -> str:
+    """Directories with the reference of the directory with this prefix replaced or added,
+    after the EDMO one if any, other ones kept"""
+    entries = [
+        an_entry.strip()
+        for an_entry in (directories or "").split(DIRECTORIES_SEP)
+        if an_entry.strip() and not an_entry.strip().startswith(prefix)
+    ]
+    pos = 1 if entries and entries[0].startswith(EDMO_PREFIX) else 0
+    entries.insert(pos, prefix + code)
+    return DIRECTORIES_SEP.join(entries)
 
 
 def edmo_code_from_directories(directories: Optional[str]) -> Optional[int]:
     """The EDMO code in directories, if any"""
-    for an_entry in (directories or "").split(DIRECTORIES_SEP):
-        an_entry = an_entry.strip()
-        if an_entry.startswith(EDMO_PREFIX) and an_entry[len(EDMO_PREFIX) :].isdigit():
-            return int(an_entry[len(EDMO_PREFIX) :])
-    return None
+    code = code_from_directories(directories, EDMO_PREFIX)
+    return int(code) if code is not None and code.isdigit() else None
 
 
 def directories_with_edmo(directories: Optional[str], code: int) -> str:
-    """Directories with the EDMO reference replaced or added, other ones kept"""
-    entries = [
-        an_entry.strip()
-        for an_entry in (directories or "").split(DIRECTORIES_SEP)
-        if an_entry.strip() and not an_entry.strip().startswith(EDMO_PREFIX)
-    ]
-    return DIRECTORIES_SEP.join([EDMO_PREFIX + str(code)] + entries)
+    """Directories with the EDMO reference replaced or added, first, other ones kept"""
+    return directories_with(directories, EDMO_PREFIX, str(code))
 
 
 class OrganizationService(Service):
@@ -87,8 +103,10 @@ class OrganizationService(Service):
             is_limited = True
         # One new organization per account form: the ones created before and still unused are replaced
         unused = self._unused_orgs_of(creator_email) if is_limited else []
-        # official name & code from EDMO, when found there
-        new_org = self._with_edmo(new_org)
+        # official name & code from EDMO when found there, else from ROR (for the moment)
+        new_org, in_edmo = self._with_edmo(new_org)
+        if not in_edmo:
+            new_org = self._with_ror(new_org)
         # check valid org
         self._is_valid_org_throw(
             new_org,
@@ -137,11 +155,12 @@ class OrganizationService(Service):
         )
 
     @staticmethod
-    def _with_edmo(new_org: OrganizationModel) -> OrganizationModel:
+    def _with_edmo(new_org: OrganizationModel) -> Tuple[OrganizationModel, bool]:
         """
         Look the organization up in EDMO: by its code if an EDMO reference is in its directories,
         else by its name. When found, use the official name and set the EDMO reference.
         If not found or EDMO is not reachable, the organization is left as is.
+        Also returns whether it was found.
         """
         code = edmo_code_from_directories(new_org.directories)
         if code is not None:
@@ -151,17 +170,54 @@ class OrganizationService(Service):
             # Ambiguous names are left to the user
             found = by_name[0] if len(by_name) == 1 else None
         if found is None:
-            return new_org
+            return new_org, False
         logger.info(
             "Organization '%s' found in EDMO: %d '%s'",
             new_org.name,
             found.code,
             found.name,
         )
+        return (
+            new_org.model_copy(
+                update={
+                    "name": found.name,
+                    "directories": directories_with_edmo(
+                        new_org.directories, found.code
+                    ),
+                }
+            ),
+            True,
+        )
+
+    @staticmethod
+    def _with_ror(new_org: OrganizationModel) -> OrganizationModel:
+        """
+        Look the organization up in ROR: by its id if a ROR reference is in its directories,
+        else by its name. When found, use the official name and set the ROR reference.
+        If not found or ROR is not reachable, the organization is left as is.
+        """
+        ror_id = code_from_directories(new_org.directories, ROR_PREFIX)
+        found: Optional[ROROrganization]
+        if ror_id is not None:
+            found = RORFetcher.get_by_id(ror_id)
+        else:
+            by_name = RORFetcher.find_by_name(new_org.name)
+            # Ambiguous names are left to the user
+            found = by_name[0] if len(by_name) == 1 else None
+        if found is None:
+            return new_org
+        logger.info(
+            "Organization '%s' found in ROR: %s '%s'",
+            new_org.name,
+            found.ror_id,
+            found.name,
+        )
         return new_org.model_copy(
             update={
                 "name": found.name,
-                "directories": directories_with_edmo(new_org.directories, found.code),
+                "directories": directories_with(
+                    new_org.directories, ROR_PREFIX, found.ror_id
+                ),
             }
         )
 
@@ -198,6 +254,22 @@ class OrganizationService(Service):
         else:
             self._is_registering_throw(token)
         return EDMOFetcher.search(name_part)
+
+    def search_ror(
+        self,
+        current_user_id: Optional[UserIDT],
+        name_part: str,
+        token: Optional[str] = None,
+    ) -> List[ROROrganization]:
+        """
+        Organizations in ROR matching name_part, for suggesting official ones.
+        Needs a logged user, or the registration token of an unlogged user creating an account.
+        """
+        if current_user_id is not None:
+            RightsBO.get_user_throw(self.ro_session, current_user_id)
+        else:
+            self._is_registering_throw(token)
+        return RORFetcher.search(name_part)
 
     def _is_registering_throw(self, token: Optional[str]) -> str:
         """

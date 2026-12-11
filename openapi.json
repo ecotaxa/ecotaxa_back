@@ -1107,6 +1107,73 @@
         }
       }
     },
+    "/organizations/ror_search":{
+      "get":{
+        "tags":[
+          "organizations"
+        ],
+        "summary":"Search Ror Organizations",
+        "description":"**Search for organizations in ROR** (Research Organization Registry), returns their ROR id and official name.\n\nMeant for suggesting an official organization when creating a new one, when it is not in EDMO. Empty list if ROR is not reachable.\n\n🔒 Any logged user, or an unlogged user creating an account, with the token received by email.",
+        "operationId":"search_ror_organizations",
+        "security":[
+          {
+            "BearerOrCookieAuth":[]
+          }
+        ],
+        "parameters":[
+          {
+            "name":"name",
+            "in":"query",
+            "required":true,
+            "schema":{
+              "type":"string",
+              "title":"Name",
+              "description":"Part of the name, at least 3 characters, case-insensitive.",
+              "example":"sorbonne"
+            },
+            "description":"Part of the name, at least 3 characters, case-insensitive."
+          },
+          {
+            "name":"token",
+            "in":"query",
+            "required":false,
+            "schema":{
+              "title":"Token",
+              "description":"token in the url to validate request",
+              "type":"string",
+              "nullable":true
+            },
+            "description":"token in the url to validate request"
+          }
+        ],
+        "responses":{
+          "200":{
+            "description":"Successful Response",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "type":"array",
+                  "items":{
+                    "$ref":"#/components/schemas/ROROrganizationModel"
+                  },
+                  "title":"Response Search Ror Organizations"
+                }
+              }
+            }
+          },
+          "422":{
+            "description":"Validation Error",
+            "content":{
+              "application/json":{
+                "schema":{
+                  "$ref":"#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/organizations":{
       "get":{
         "tags":[
@@ -1174,7 +1241,7 @@
           "organizations"
         ],
         "summary":"Create Organization",
-        "description":"**Create a new organization**, return **NULL upon success.**\n\n🔒 Depending on logged user, different authorizations apply:\n- An administrator or user administrator can create organizations.\n- Any other logged user can create one, e.g. when updating one's profile.\n- An unlogged user creating an account can create one, with the token received by email.\n\nFor these last two, an organization they created before and that no person nor collection uses yet\nis replaced by the new one.",
+        "description":"**Create a new organization**, return **NULL upon success.**\n\n🔒 Depending on logged user, different authorizations apply:\n- An administrator or user administrator can create organizations.\n- Any other logged user can create one, e.g. when updating one's profile.\n- An unlogged user creating an account can create one, with the token received by email.\n\nFor these last two, an organization they created before and that no person nor collection uses yet\nis replaced by the new one.\n\nThe organization is looked up in EDMO, else in ROR, by the code in its directories or by its exact\nname: when found, it gets the official name and the edmo:<code> or ror:<id> reference.",
         "operationId":"create_organization",
         "security":[
           {
@@ -12033,6 +12100,29 @@
         },
         "type":"object",
         "title":"ProjectUserStatsModel"
+      },
+      "ROROrganizationModel":{
+        "properties":{
+          "ror_id":{
+            "type":"string",
+            "title":"ROR id",
+            "description":"ROR id of the organization, stored in directories as ror:<id>.",
+            "example":"02en5vm52"
+          },
+          "name":{
+            "type":"string",
+            "title":"ROR name",
+            "description":"Official name of the organization in ROR.",
+            "example":"Sorbonne Université"
+          }
+        },
+        "type":"object",
+        "required":[
+          "ror_id",
+          "name"
+        ],
+        "title":"ROROrganizationModel",
+        "description":"An organization in ROR, https://ror.org/"
       },
       "RecastOperation":{
         "type":"string",

@@ -81,6 +81,23 @@ class EDMOOrganizationModel(BaseModel):
     )
 
 
+class ROROrganizationModel(BaseModel):
+    """
+    An organization in ROR, https://ror.org/
+    """
+
+    ror_id: str = Field(
+        title="ROR id",
+        description="ROR id of the organization, stored in directories as ror:<id>.",
+        examples=["02en5vm52"],
+    )
+    name: str = Field(
+        title="ROR name",
+        description="Official name of the organization in ROR.",
+        examples=["Sorbonne Université"],
+    )
+
+
 # Minimal user information
 class _MinimalUserModel(DescriptiveModel):
     id: Optional[UserIDT] = Field(
