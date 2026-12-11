@@ -589,7 +589,5 @@ KNOWN: Dict[str, Tuple[Tuple[str, ...], str]] = {
 
 # Decided policies not yet in the code: their scope check is expected to fail (strict)
 POLICY_PENDING: Dict[str, str] = {
-    "list_projects": "anonymous list must not show PUBLIC projects",
-    "search_projects": "anonymous list must not show PUBLIC projects",
     "get_object_set": "anonymous view limited to the 100 lowest object ids",
 }

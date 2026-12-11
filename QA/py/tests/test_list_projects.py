@@ -49,7 +49,7 @@ def test_search_projects_public(fastapi):
 def test_search_projects_public_fields(fastapi):
     # Anonymous search returns identification, instrument and counts fields, but no members
     prj_id = create_project(
-        ADMIN_USER_ID, "Anonymously visible project", instrument="UVP6"
+        ADMIN_USER_ID, "Anonymously visible project", instrument="UVP6", access="2"
     )
     rsp = fastapi.get(
         PROJECTS_SEARCH_URL, params={"title_filter": "Anonymously visible"}
@@ -81,6 +81,23 @@ def test_anonymous_list_projects_by_ids(fastapi):
     rsp = fastapi.get(PROJECTS_URL, params={"project_ids": "%d, %d" % (first, second)})
     assert rsp.status_code == status.HTTP_200_OK
     assert {p["projid"] for p in rsp.json()} == {first, second}
+
+
+def test_anonymous_lists_open_projects_only(fastapi):
+    # Anonymous callers may read OPEN projects only, so only those are listed:
+    # a PUBLIC project is listed for any logged-in user, not for them.
+    public_id = create_project(ADMIN_USER_ID, "Anon listing PUBLIC", access="1")
+    open_id = create_project(ADMIN_USER_ID, "Anon listing OPEN", access="2")
+    rsp = fastapi.get(PROJECTS_SEARCH_URL, params={"title_filter": "Anon listing"})
+    assert rsp.status_code == status.HTTP_200_OK
+    assert [p["projid"] for p in rsp.json()] == [open_id]
+    # a logged-in user lists both
+    rsp = fastapi.get(
+        PROJECTS_SEARCH_URL,
+        params={"title_filter": "Anon listing", "not_granted": True},
+        headers=USER_AUTH,
+    )
+    assert {p["projid"] for p in rsp.json()} == {public_id, open_id}
 
 
 def test_list_projects_filtering(fastapi):

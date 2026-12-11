@@ -19,7 +19,7 @@ from BO.Project import (
     ProjectUserStats,
 )
 from BO.ProjectSet import ProjectSetColumnStats, LimitedInCategoriesProjectSet
-from BO.AccessControl import Action, Resource, Subject
+from BO.AccessControl import Action, Resource, Subject, levels_for_anyone
 from BO.Rights import RightsBO
 from BO.User import UserIDT
 from DB.Project import Project, ANNOTATE_STATUS, ProjectIDT, ProjectIDListT
@@ -92,9 +92,10 @@ class ProjectsService(Service):
         if project_ids is None:
             project_ids = ""
         if current_user_id is None:
-            # For public
+            # Anonymous: the projects anyone may read (OPEN), as AccessControl decides
             matching_ids = ProjectBO.list_public_projects(
                 self.ro_session,
+                levels_for_anyone(Action.READ),
                 "",
                 project_ids,
                 order_field=order_field,
@@ -138,9 +139,10 @@ class ProjectsService(Service):
         window_size: Optional[int] = 0,
     ) -> List[ProjectBO]:
         if current_user_id is None:
-            # For public
+            # Anonymous: the projects anyone may read (OPEN), as AccessControl decides
             matching_ids = ProjectBO.list_public_projects(
                 self.ro_session,
+                levels_for_anyone(Action.READ),
                 title_filter,
                 order_field=order_field,
                 window_start=window_start,

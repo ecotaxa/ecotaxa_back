@@ -174,6 +174,18 @@ GLOBAL_MATRIX: Dict[int, GlobalRequirement] = {
 }
 
 
+def levels_for_anyone(action: ActionT) -> List[str]:
+    """
+    The access levels at which anyone, anonymous callers included, may do ``action``:
+    what a listing for an anonymous caller may show (OPEN only for READ).
+    """
+    return [
+        level.value
+        for level in AccessLevelEnum
+        if required_for(level.value, action) == Requirement.ANYONE
+    ]
+
+
 def required_for(access: str, action: ActionT) -> Requirement:
     """The :class:`Requirement` for doing ``action`` on a project at ``access``."""
     code = _code(action)

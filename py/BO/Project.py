@@ -1084,6 +1084,7 @@ class ProjectBO(object):
     @staticmethod
     def list_public_projects(
         session: Session,
+        access_levels: List[str],
         title_filter: str = "",
         project_ids: str = "",
         order_field: Optional[str] = None,
@@ -1092,12 +1093,13 @@ class ProjectBO(object):
     ) -> List[ProjectIDT]:
         """
         :param session:
+        :param access_levels: The access levels to list, decided by the caller
+                              (AccessControl.levels_for_anyone).
         :param title_filter: If set, filter out the projects with title not matching the required string.
         :return: The project IDs
         """
-        public = [AccessLevelEnum.OPEN.value, AccessLevelEnum.PUBLIC.value]
         qry = session.query(Project.projid)
-        qry = qry.filter(Project.access.in_(public))
+        qry = qry.filter(Project.access.in_(access_levels))
         if title_filter != "":
             qry = qry.filter(Project.title.ilike("%" + title_filter + "%"))
         if project_ids != "":
