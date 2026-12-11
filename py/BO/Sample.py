@@ -129,6 +129,8 @@ class SampleMapPoint:
     project_ids: List[int]
     # among nb_samples, the ones of the own projects
     nb_own: int = 0
+    # the name of the sample when the point is a single one
+    orig_id: Optional[str] = None
 
 
 class SampleMapPoints(object):
@@ -184,7 +186,7 @@ class SampleMapPoints(object):
         """
         Every sample if they are at most max_samples, else one point per cell of a lat/lon grid of cell_size
         degrees, aligned on its multiples: at the mean position of its samples, with their number, the lowest
-        sample id and their projects.
+        sample id and their projects. A point of a single sample has its name.
         """
         if len(self.prj_ids) == 0:
             return []
@@ -196,7 +198,7 @@ class SampleMapPoints(object):
         if nb <= max_samples:
             sql = (
                 "SELECT latitude, longitude, 1, sampleid, ARRAY[projid],"
-                "       (projid = ANY(:own))::int"
+                "       (projid = ANY(:own))::int, orig_id"
                 "  FROM samples WHERE " + where + " ORDER BY sampleid"
             )
         else:
@@ -205,7 +207,8 @@ class SampleMapPoints(object):
                 "SELECT avg(latitude)::float8, avg(longitude)::float8,"
                 "       count(*), min(sampleid),"
                 "       array_agg(DISTINCT projid ORDER BY projid),"
-                "       count(*) FILTER (WHERE projid = ANY(:own))"
+                "       count(*) FILTER (WHERE projid = ANY(:own)),"
+                "       CASE WHEN count(*) = 1 THEN min(orig_id) END"
                 "  FROM samples WHERE "
                 + where
                 + " GROUP BY floor(latitude / :cell), floor(longitude / :cell) ORDER BY 4"
@@ -219,8 +222,9 @@ class SampleMapPoints(object):
                 sample_id=sid,
                 project_ids=list(prjs),
                 nb_own=own,
+                orig_id=name,
             )
-            for lat, lon, cnt, sid, prjs, own in res
+            for lat, lon, cnt, sid, prjs, own, name in res
         ]
 
 

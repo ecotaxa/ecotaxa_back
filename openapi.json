@@ -12210,6 +12210,12 @@
             "type":"array",
             "title":"Project ids",
             "description":"The distinct projects of the samples, sorted."
+          },
+          "orig_id":{
+            "title":"Original id",
+            "description":"The name of the sample when the point is a single one, else none.",
+            "type":"string",
+            "nullable":true
           }
         },
         "type":"object",

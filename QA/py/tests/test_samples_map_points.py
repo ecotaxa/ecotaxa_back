@@ -33,6 +33,17 @@ def _place_samples(prj_id, coords):
         return [a_sample.sampleid for a_sample in samples[: len(coords)]]
 
 
+def _sample_names(sample_ids):
+    """The orig_id of the samples, by sample id."""
+    with SamplesService() as sce:
+        return {
+            a_sample.sampleid: a_sample.orig_id
+            for a_sample in sce.session.scalars(
+                select(Sample).where(Sample.sampleid.in_(sample_ids))
+            )
+        }
+
+
 def _points(fastapi, prj_ids, auth=ADMIN_AUTH, **params):
     body = {"project_ids": ",".join(str(p) for p in prj_ids)}
     body.update(params)
@@ -55,6 +66,8 @@ def test_map_points_every_sample_or_grouped(fastapi):
     prjs, located = _three_projects(fastapi)
     prj1, prj2, _prj3 = prjs
     nice1, _nice2, nice3, _pacific, far = located
+    names = _sample_names(located)
+    assert all(names.values())
     # Few samples: every one, without the one with no coordinates
     rsp = _points(fastapi, prjs)
     assert rsp.status_code == status.HTTP_200_OK
@@ -69,6 +82,7 @@ def test_map_points_every_sample_or_grouped(fastapi):
         "nb_own": 0,
         "sample_id": nice1,
         "project_ids": [prj1],
+        "orig_id": names[nice1],
     }
     assert by_id[nice3]["project_ids"] == [prj2]
     # Over the threshold: grouped in cells of 1 degree, at the mean position of their samples
@@ -79,6 +93,8 @@ def test_map_points_every_sample_or_grouped(fastapi):
     by_id = {pt["sample_id"]: pt for pt in pts}
     nice = by_id[min(located[:3])]
     assert nice["nb_samples"] == 3
+    # a group has no name, a cell with a single sample has its one
+    assert nice["orig_id"] is None
     assert nice["project_ids"] == sorted([prj1, prj2])
     assert abs(nice["lat"] - (43.12 + 43.14 + 43.11) / 3) < 1e-9
     assert abs(nice["lon"] - (7.31 + 7.34 + 7.29) / 3) < 1e-9
@@ -89,6 +105,7 @@ def test_map_points_every_sample_or_grouped(fastapi):
         "nb_own": 0,
         "sample_id": far,
         "project_ids": [prjs[2]],
+        "orig_id": names[far],
     }
     # Coarser cells: the samples of different cells stay apart
     rsp = _points(fastapi, prjs, max_samples=0, cell_size=90)

@@ -868,6 +868,11 @@ class SampleMapPointModel(BaseModel):
     project_ids: List[ProjectIDT] = Field(
         title="Project ids", description="The distinct projects of the samples, sorted."
     )
+    orig_id: Optional[str] = Field(
+        default=None,
+        title="Original id",
+        description="The name of the sample when the point is a single one, else none.",
+    )
 
 
 class _DBSampleTaxoStatsDescription(DescriptiveModel):
