@@ -3,16 +3,16 @@
 # Copyright (C) 2015-2026  Picheral, Colin, Irisson (UPMC-CNRS)
 #
 """
-Centralized access-control routine (draft -- not yet wired into the app).
+Centralized access-control routine: every access decision of the services.
 
 Every authorization question in the application is "can this **subject** do this
-**action** on this **resource**?". Historically the answer is computed by a dozen
+**action** on this **resource**?". Historically the answer was computed by a dozen
 ad-hoc ``RightsBO.*`` static methods, each hard-coding its own view of what a
 project *access level* (``PRIVATE`` / ``PUBLIC`` / ``OPEN``) grants -- and they
-disagree (interactive read treats ``PUBLIC`` == ``OPEN``; export and anonymous
+disagreed (interactive read treats ``PUBLIC`` == ``OPEN``; export and anonymous
 read accept ``OPEN`` only).
 
-This module is the proposed replacement:
+This module replaced them:
 
 * one entry point -- :meth:`AccessControl.enforce` (raising) /
   :meth:`AccessControl.probe` (non-raising);
@@ -23,10 +23,10 @@ This module is the proposed replacement:
   policy is unit-testable as a truth table, with only entity loading touching the
   session.
 
-It is not used to decide anything yet: ``BO.AccessShadow`` asks it alongside the
-``RightsBO`` checks and logs the disagreements (shadow mode). :class:`Action` is
-defined here, ``BO.Rights`` re-exports it. Nothing here calls ``RightsBO``: the shadow
-compares two independent implementations, global actions included.
+Services call it through ``Service.acl`` / ``Service.rw_acl`` once the resource is
+known; the per-route HTTP contract is declared in ``BO.AccessRules``. :class:`Action`
+is defined here, ``BO.Rights`` re-exports it; ``RightsBO`` keeps only role and
+privilege data, nothing here calls it.
 
 Canonical access-level semantics (from DB migration ``78b24e7ba52b``):
 
@@ -59,9 +59,7 @@ from DB.User import Role, User, UserStatus
 from DB.ProjectPrivilege import ProjectPrivilege
 from DB.helpers.ORM import Session, any_, inspect, select
 
-# Sentinel assertion messages -- identical to BO.Rights so, once this module is
-# wired in, the HTTP mapping (RightsThrower -> 403/404) and the tests that assert
-# on the exact strings keep working unchanged.
+# Refusal reasons, also the HTTP error details (403 / 404) the tests assert on.
 NOT_AUTHORIZED = "Not authorized"
 NOT_FOUND = "Not found"
 
@@ -340,7 +338,7 @@ class Decision:
     """Result of an authorization check. Truthy means *allowed*.
 
     Carries the entities loaded while deciding so callers do not reload them
-    (parity with the old ``RightsBO.user_wants`` returning ``(User, Project)``).
+    (what the old ``RightsBO.user_wants`` returned).
     """
 
     allowed: bool
@@ -464,7 +462,7 @@ class AccessControl:
         usr = subject.user(self.session)
         if subject.user_id is not None and usr is None:
             # Subject first: a token whose account is missing or not active is refused
-            # before any project is looked up, existing or not (RightsBO.get_user_throw)
+            # before any project is looked up, existing or not
             return Decision(False, reason=NOT_AUTHORIZED)
         # A constant number of queries whatever the size of the set (e.g. the global map).
         # A single project comes from the session's identity map when already loaded.

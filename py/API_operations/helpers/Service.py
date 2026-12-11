@@ -191,12 +191,8 @@ class Service(BaseService, ContextManager):
     def acl(self):
         """
         The access-control routine (BO.AccessControl) on this service's read-only session.
-        Decides the job checks (CRUD/Jobs.py) and, with rw_acl, the exports
-        (exports/ForProject.py), the project sets (collections, object sets) and
-        the objects' parents (CRUD/ObjectParents.py), the projects
-        (CRUD/Projects.py) and the objects (ObjectManager.py);
-        elsewhere RightsBO still decides and AccessControl is only asked in shadow
-        mode (BO.AccessShadow).
+        It takes every access decision of the services; use rw_acl when the check
+        updates the recent projects.
         """
         from BO.AccessControl import AccessControl  # local: BO imports services' helpers
 

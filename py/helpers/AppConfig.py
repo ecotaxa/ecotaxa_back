@@ -123,8 +123,6 @@ class ConfigKey(StrEnum):
     NO_TIME_LOG = "NO_TIME_LOG"
     # Admin features
     ENABLE_TECH_IMPORT = "ENABLE_TECH_IMPORT"
-    # Access control
-    ACCESS_SHADOW = "ACCESS_SHADOW"
 
 
 class Config(object):
@@ -366,13 +364,6 @@ class Config(object):
         val = self._get(ConfigKey.ENABLE_TECH_IMPORT, "false")
         return (val or "false").strip().lower() in ("on", "true", "1", "yes")
 
-    def get_access_shadow(self) -> bool:
-        """
-        Whether the RightsBO checks also ask AccessControl and log disagreements
-        (shadow mode, BO/AccessShadow.py). Defaults to on.
-        """
-        val = self._get(ConfigKey.ACCESS_SHADOW, "on")
-        return (val or "on").strip().lower() in ("on", "true", "1", "yes")
 
     def get_openid_require_verified_email(self) -> bool:
         """
@@ -501,7 +492,6 @@ class Config(object):
         self.get_openid_config()
         self.get_openid_require_verified_email()
         self.get_enable_tech_import()
-        self.get_access_shadow()
         self.get_cors_allowed_origins()
         cors_origin_regex = self.get_cors_allowed_origin_regex()
         if cors_origin_regex is not None:
