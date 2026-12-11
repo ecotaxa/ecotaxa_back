@@ -277,7 +277,10 @@ class CollectionBO(object):
                         v = val[key]
                         by_role[k][v] = value
         if len(by_role) > 0:
-            self.display_order = collection_update["display_order"]
+            # Without a new display order, the present one (read in enrich()) is kept
+            new_order = collection_update.get("display_order")
+            if new_order is not None:
+                self.display_order = new_order
             self.add_collection_users(session, by_role)
         session.commit()
         return None
@@ -312,7 +315,7 @@ class CollectionBO(object):
                     collurole.user_id = user_id
                     collurole.role = a_role
                     try:
-                        display_order = self.display_order[roles[a_role]].index(
+                        display_order = self.display_order.get(roles[a_role], []).index(
                             str(user_id) + "_" + user_order_type
                         )
                     except ValueError:
@@ -342,7 +345,7 @@ class CollectionBO(object):
                     collorole.organization_id = org_id
                     collorole.role = a_role
                     try:
-                        display_order = self.display_order[roles[a_role]].index(
+                        display_order = self.display_order.get(roles[a_role], []).index(
                             str(org_id) + "_" + org_order_type
                         )
                     except ValueError:

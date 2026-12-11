@@ -495,3 +495,38 @@ def test_collection_update_invalid_title(fastapi):
     assert rsp.status_code == status.HTTP_200_OK, rsp.text
     rsp = fastapi.delete(COLLECTION_DELETE_URL.format(collection_id=coll_id), headers=ADMIN_AUTH)
     assert rsp.status_code == status.HTTP_200_OK
+
+
+def test_collection_patch_persons_without_display_order(fastapi):
+    """Persons sent without display_order: no 500, the present order is kept."""
+    prj_id = do_test_import(fastapi, "Coll no order prj", instrument="Other scanner")
+    rsp = fastapi.post(
+        COLLECTION_CREATE_URL,
+        headers=ADMIN_AUTH,
+        json={"title": "Coll no order", "project_ids": [prj_id]},
+    )
+    assert rsp.status_code == status.HTTP_200_OK, rsp.text
+    url = COLLECTION_UPDATE_URL.format(collection_id=rsp.json())
+    order = {
+        "creators": ["%d_u" % ORDINARY_USER3_USER_ID, "%d_u" % REAL_USER_ID],
+        "associates": [],
+    }
+    persons = {
+        "creator_users": [REAL_USER_ID, ORDINARY_USER3_USER_ID],
+        "associate_users": [ORDINARY_USER2_USER_ID],
+    }
+    rsp = fastapi.patch(url, headers=ADMIN_AUTH, json=dict(persons, display_order=order))
+    assert rsp.status_code == status.HTTP_200_OK, rsp.text
+    for changes in (
+        persons,
+        dict(persons, display_order={"creators": order["creators"]}),
+    ):
+        rsp = fastapi.patch(url, headers=ADMIN_AUTH, json=changes)
+        assert rsp.status_code == status.HTTP_200_OK, (changes, rsp.text)
+        coll = fastapi.get(url, headers=ADMIN_AUTH).json()
+        assert coll["display_order"]["creators"] == order["creators"], changes
+        assert {u["id"] for u in coll["creator_users"]} == {
+            REAL_USER_ID,
+            ORDINARY_USER3_USER_ID,
+        }
+    assert [u["id"] for u in coll["associate_users"]] == [ORDINARY_USER2_USER_ID]
