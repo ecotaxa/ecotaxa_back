@@ -1101,7 +1101,8 @@ class ProjectBO(object):
         if title_filter != "":
             qry = qry.filter(Project.title.ilike("%" + title_filter + "%"))
         if project_ids != "":
-            pids = [p.strip() for p in project_ids.split(",")]
+            # ints, as for a logged-in caller (projects_for_user): projid is an integer column
+            pids = [int(p.strip()) for p in project_ids.split(",")]
             qry = qry.filter(Project.projid.in_(pids))
         if order_field:
             # Only sort in SQL on genuine columns, so an unsupported/derived

@@ -74,6 +74,15 @@ def test_search_projects_public_fields(fastapi):
         assert field not in project, field
 
 
+def test_anonymous_list_projects_by_ids(fastapi):
+    # Was a 500: the ids were compared as strings with the integer projid column
+    first = create_project(ADMIN_USER_ID, "Anon list by ids 1", access="2")
+    second = create_project(ADMIN_USER_ID, "Anon list by ids 2", access="2")
+    rsp = fastapi.get(PROJECTS_URL, params={"project_ids": "%d, %d" % (first, second)})
+    assert rsp.status_code == status.HTTP_200_OK
+    assert {p["projid"] for p in rsp.json()} == {first, second}
+
+
 def test_list_projects_filtering(fastapi):
     # Get all projects first to get some IDs
     rsp = fastapi.get(PROJECTS_URL, headers=ADMIN_AUTH)
