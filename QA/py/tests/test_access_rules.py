@@ -67,10 +67,6 @@ MEASURED = {
         "G5",
         "anon nt · user:none ✗ · user:View ✗ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗ · admin ✓",
     ),
-    Rules.PROJECT_ANNOTATE_OPT: (
-        "G33",
-        "anon ✗ · user:none ✗ · user:View ✗ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗ · admin ✓",
-    ),
     Rules.PROJECT_MANAGE: (
         "G8",
         "anon nt · user:none ✗ · user:View ✗ · user:Annotate ✗ · user:Manage ✓ · uadm:none ✗ · admin ✓",
@@ -78,14 +74,6 @@ MEASURED = {
     Rules.PROJECT_MANAGE_OPT: (
         "G37",
         "anon ✗ · user:none ✗ · user:View ✗ · user:Annotate ✗ · user:Manage ✓ · uadm:none ✗ · admin ✓",
-    ),
-    Rules.PROJECT_MANAGE_HIDE: (
-        "G21",
-        "anon nt · user:none 404 · user:View 404 · user:Annotate 404 · user:Manage ✓ · uadm:none 404 · admin ✓",
-    ),
-    Rules.PROJECT_MANAGE_FILTER: (
-        "G22",
-        "anon nt · user:none filt · user:View filt · user:Annotate filt · user:Manage ✓ · uadm:none filt · admin ✓",
     ),
     # collection rules: not probed yet, the policy of COLLECTION_ACCESS_PLAN.md
     Rules.COLLECTION_READ_HIDE: (

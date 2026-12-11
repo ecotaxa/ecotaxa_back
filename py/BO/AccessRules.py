@@ -144,16 +144,10 @@ class Rules:
         "Read a project, logged-in callers only: members if PRIVATE, any user otherwise.")
     PROJECT_ANNOTATE = Rule("PROJECT_ANNOTATE", ACT_ANNOTATE, _R.PROJECT, _T.REQUIRED, _F.DENY,
         "Annotate or Manage privilege on the project.")
-    PROJECT_ANNOTATE_OPT = Rule("PROJECT_ANNOTATE_OPT", ACT_ANNOTATE, _R.PROJECT, _T.OPTIONAL, _F.DENY,
-        "Annotate or Manage privilege; the route accepts no token but the check refuses anonymous callers.")
     PROJECT_MANAGE = Rule("PROJECT_MANAGE", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.DENY,
         "Manage privilege on the project.")
     PROJECT_MANAGE_OPT = Rule("PROJECT_MANAGE_OPT", ACT_ADMINISTRATE, _R.PROJECT, _T.OPTIONAL, _F.DENY,
         "Manage privilege; the route accepts no token but the check refuses anonymous callers.")
-    PROJECT_MANAGE_HIDE = Rule("PROJECT_MANAGE_HIDE", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.HIDE,
-        "Manage privilege on the project; others get 404.")
-    PROJECT_MANAGE_FILTER = Rule("PROJECT_MANAGE_FILTER", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.FILTER,
-        "Only the projects the caller manages are returned.")
     COLLECTION_READ_HIDE = Rule("COLLECTION_READ_HIDE", ACT_READ, _R.COLLECTION, _T.REQUIRED, _F.HIDE,
         "Read a collection: Manage privilege on every project, or associate user of the collection; others get 404.")
     COLLECTION_READ_FILTER = Rule("COLLECTION_READ_FILTER", ACT_READ, _R.COLLECTION, _T.REQUIRED, _F.FILTER,
