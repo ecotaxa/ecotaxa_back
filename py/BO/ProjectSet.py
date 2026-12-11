@@ -2,25 +2,19 @@
 # This file is part of Ecotaxa, see license.md in the application root directory for license informations.
 # Copyright (C) 2015-2020  Picheral, Colin, Irisson (UPMC-CNRS)
 #
-
 #
 # A set of projects
 #
 
-import math
 from dataclasses import dataclass
-from itertools import islice
-from typing import List, Dict, Optional, Generator, Tuple, Final
-
-import numpy as np
+from typing import Any, List, Dict, Optional, Generator, Tuple, Final
 
 from API_models.filters import ProjectFiltersDict
-from BO.Classification import ClassifIDListT, ClassifIDT
+from BO.Classification import ClassifIDT
 from BO.Object import ObjectBO
 from BO.ObjectSet import DescribedObjectSet
 from BO.Rights import RightsBO, Action
-from DB.Object import ObjectIDListT
-from DB.Project import ProjectIDListT, Project
+from DB.Project import Project, ProjectIDListT
 from DB.User import UserIDT
 from DB.helpers import Session, Result, SQL
 from DB.helpers.Direct import text
@@ -87,7 +81,7 @@ class FeatureConsistentProjectSet(object):
 
     OBJ_COLS: Final = ["objid", "classif_id"]  # We always select these
 
-    def _build_flat_union(self) -> Tuple[List[str], str]:
+    def _build_flat_union(self) -> Tuple[List[str], str, Dict[str, Any]]:
         """
         Build a UNION with all common columns + object_id and classif_id
         """
@@ -111,24 +105,24 @@ class FeatureConsistentProjectSet(object):
                 + selected_cols.get_sql()
                 + " FROM "
                 + from_.get_sql().replace(":projid", prjid)
-                + f" /*PRJ{prjid}WHERE*/ )"
+                + " )"
             )
             sels_for_prjs.append(prj_sql)
         # Final SQL
         sql = "WITH flat AS (" + " UNION ALL ".join(sels_for_prjs) + " ) "
-        return col_aliases, sql
+        return col_aliases, sql, {}
 
     def read_columns_stats(self) -> ProjectSetColumnStats:
         """
         Do some basic stats on the given columns, for validated lines in all given projects.
         """
-        col_aliases, sql = self._build_flat_union()
+        col_aliases, sql, params = self._build_flat_union()
         exprs = ",".join(
             ["COUNT(%s), VARIANCE(%s)" % (als, als) for als in col_aliases]
         )
         sql += "SELECT COUNT(1), " + exprs + " FROM flat "
-        sql = self.amend_sql(sql)
-        res: Result = self.session.execute(text(sql))
+        sql, params = self.amend_sql(sql, params)
+        res: Result = self.session.execute(text(sql), params)
         vals = res.one()
         total = vals[0]  # first in result line is the count
         counts: List[int]
@@ -146,7 +140,7 @@ class FeatureConsistentProjectSet(object):
         Compute median value of columns, for all given projects.
          Return a dict with key=column name, value=median for column
         """
-        col_aliases, sql = self._build_flat_union()
+        col_aliases, sql, params = self._build_flat_union()
         exprs = ",".join(
             [
                 "PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY %s) AS med%s" % (als, als)
@@ -155,10 +149,10 @@ class FeatureConsistentProjectSet(object):
         )
         # Final SQL
         sql += "SELECT " + exprs + " FROM flat "
-        sql = self.amend_sql(sql)
+        sql, params = self.amend_sql(sql, params)
         # Format output
         logger.debug("median SQL: %s", sql)
-        res: Result = self.session.execute(text(sql))
+        res: Result = self.session.execute(text(sql), params)
         ret = {col_name: a_val for col_name, a_val in zip(self.column_names, res.one())}
         return ret
 
@@ -166,84 +160,86 @@ class FeatureConsistentProjectSet(object):
         """
         Read the whole dataset, returning the cursor to avoid expensive memoization.
         """
-        col_aliases, sql = self._build_flat_union()
+        col_aliases, sql, params = self._build_flat_union()
         exprs = ",".join(self.OBJ_COLS + col_aliases)
         # Final SQL
         sql += "SELECT " + exprs + " FROM flat "
-        sql = self.amend_sql(sql)
+        sql, params = self.amend_sql(sql, params)
         # Format output
         logger.debug("read_all SQL: %s", sql)
         res: Result = self.session.execute(
             text(sql).execution_options(
                 stream_results=True, max_row_buffer=SQL.DB_CHUNK_SIZE
-            )
+            ),
+            params,
         )
         return res
 
-    def np_read_all(
-        self,
-    ) -> Tuple[np.ndarray, List[int], ClassifIDListT]:  # TODO: ObjectIDListT
-        """
-        Read the dataset as a numpy array. NULL and infinities become an np NaN.
-        """
-        obj_ids: List[int] = []
-        classif_ids: ClassifIDListT = []
-        with self.read_all() as res:
-            np_table = self.np_read(
-                res, 0, self.column_names, obj_ids, classif_ids, {}
-            )
-        return np_table, obj_ids, classif_ids
+    # In ML repo
+    # def np_read_all(
+    #     self,
+    # ) -> Tuple[np.ndarray, List[int], ClassifIDListT]:  # TODO: ObjectIDListT
+    #     """
+    #     Read the dataset as a numpy array. NULL and infinities become an np NaN.
+    #     """
+    #     obj_ids: List[int] = []
+    #     classif_ids: ClassifIDListT = []
+    #     with self.read_all() as res:
+    #         np_table = self.np_read(
+    #             res, 0, self.column_names, obj_ids, classif_ids, {}
+    #         )
+    #     return np_table, obj_ids, classif_ids
+    #
+    # @staticmethod
+    # def np_read(
+    #     res: Result,
+    #     nb_lines: int,
+    #     columns: List[str],
+    #     obj_ids: ObjectIDListT,
+    #     classif_ids: ClassifIDListT,
+    #     replacements: Dict[str, float],
+    # ) -> np.ndarray:
+    #     nan = float("nan")
+    #     repl_get = replacements.get
+    #     features_list = []
+    #     isfinite = math.isfinite  # not float("inf"), float("-inf") or NaN
+    #     limit = nb_lines if nb_lines > 0 else None
+    #     with res:
+    #         for row in islice(res, limit):
+    #             objid, classif_id, *vals = row
+    #             vals = [
+    #                 (
+    #                     repl_get(a_col, nan)
+    #                     if a_val is None or not isfinite(a_val)
+    #                     else a_val
+    #                 )
+    #                 for a_val, a_col in zip(vals, columns)
+    #             ]  # Map all absent values
+    #             obj_ids.append(objid)
+    #             classif_ids.append(classif_id)
+    #             features_list.append(vals)
+    #     # TODO: float32 is a shameless attempt to save memory
+    #     np_table = np.array(features_list, dtype=np.float32)
+    #     return np_table
+    #
+    # def np_stats(
+    #     self, nb_table: np.ndarray
+    # ) -> Tuple[Dict[str, float], Dict[str, float]]:
+    #     # Compute medians & variance per _present_ feature
+    #     np_medians_per_col = {}
+    #     np_variances_per_col = {}
+    #     for ndx, a_col in enumerate(self.column_names):
+    #         feat_col = nb_table[:, ndx]
+    #         # Clean from NaNs
+    #         clean_col_col = feat_col[~np.isnan(feat_col)]
+    #         np_median = np.median(clean_col_col)
+    #         np_variance = np.var(clean_col_col)
+    #         np_medians_per_col[a_col] = np_median
+    #         np_variances_per_col[a_col] = np_variance
+    #     return np_medians_per_col, np_variances_per_col
 
-    @staticmethod
-    def np_read(
-        res: Result,
-        nb_lines: int,
-        columns: List[str],
-        obj_ids: ObjectIDListT,
-        classif_ids: ClassifIDListT,
-        replacements: Dict[str, float],
-    ) -> np.ndarray:
-        nan = float("nan")
-        repl_get = replacements.get
-        features_list = []
-        isfinite = math.isfinite  # not float("inf"), float("-inf") or NaN
-        limit = nb_lines if nb_lines > 0 else None
-        with res:
-            for row in islice(res, limit):
-                objid, classif_id, *vals = row
-                vals = [
-                    (
-                        repl_get(a_col, nan)
-                        if a_val is None or not isfinite(a_val)
-                        else a_val
-                    )
-                    for a_val, a_col in zip(vals, columns)
-                ]  # Map all absent values
-                obj_ids.append(objid)
-                classif_ids.append(classif_id)
-                features_list.append(vals)
-        # TODO: float32 is a shameless attempt to save memory
-        np_table = np.array(features_list, dtype=np.float32)
-        return np_table
-
-    def np_stats(
-        self, nb_table: np.ndarray
-    ) -> Tuple[Dict[str, float], Dict[str, float]]:
-        # Compute medians & variance per _present_ feature
-        np_medians_per_col = {}
-        np_variances_per_col = {}
-        for ndx, a_col in enumerate(self.column_names):
-            feat_col = nb_table[:, ndx]
-            # Clean from NaNs
-            clean_col_col = feat_col[~np.isnan(feat_col)]
-            np_median = np.median(clean_col_col)
-            np_variance = np.var(clean_col_col)
-            np_medians_per_col[a_col] = np_median
-            np_variances_per_col[a_col] = np_variance
-        return np_medians_per_col, np_variances_per_col
-
-    def amend_sql(self, sql: str) -> str:
-        return sql
+    def amend_sql(self, sql: str, params: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+        return sql, params
 
 
 class LimitedInCategoriesProjectSet(FeatureConsistentProjectSet):
@@ -273,52 +269,64 @@ class LimitedInCategoriesProjectSet(FeatureConsistentProjectSet):
         self.random_limit = random_limit
         self.categories = categories
 
-    def _add_random_limit(self, sql: str) -> str:
-        categ_in_list = ",".join([str(classif_id) for classif_id in self.categories])
-        sels_for_prjs = []
-        for prj_id in self.prj_ids:
-            prj_sql = (
+    def _build_flat_union(self) -> Tuple[List[str], str, Dict[str, Any]]:
+        if self.random_limit is None:
+            return super()._build_flat_union()
+        col_aliases = ["c%d" % num for num in range(len(self.column_names))]
+        params: Dict[str, Any] = {
+            "cats": self.categories,
+            "random_limit": self.random_limit,
+        }
+        rndm_sels, flat_sels = [], []
+        for idx, (an_obj_set, mapped) in enumerate(self._projects_with_mappings()):
+            p = f"prj_{idx}"
+            params[p] = an_obj_set.prj_id
+            # Scan samples -> acquisitions -> obj_head once per project to sample objids
+            rndm_sels.append(
                 f"( SELECT sam2.projid, obh2.objid, obh2.classif_id, obh2.orig_id "
-                f"    FROM samples sam2 "
-                f"    JOIN acquisitions acq2 ON acq2.acq_sample_id = sam2.sampleid "
-                f"                          AND acq2.acquisid <@ acq_in_prj({prj_id}) "
-                f"    JOIN obj_head obh2 ON obh2.acquisid = acq2.acquisid "
-                f"                      AND obh2.objid <@ obj_in_prj({prj_id}) "
-                f"                      AND obh2.classif_qual = 'V' "
-                f"                      AND obh2.classif_id IN (SELECT UNNEST(ids) FROM cats)"
-                f"   WHERE sam2.projid = {prj_id} )"
+                f"FROM samples sam2 "
+                f"JOIN acquisitions acq2 ON acq2.acq_sample_id = sam2.sampleid AND acq2.acquisid <@ acq_in_prj(:{p}) "
+                f"JOIN obj_head obh2 ON obh2.acquisid = acq2.acquisid AND obh2.objid <@ obj_in_prj(:{p}) "
+                f"AND obh2.classif_qual = 'V' AND obh2.classif_id = ANY(:cats) "
+                f"WHERE sam2.projid = :{p} )"
             )
-            sels_for_prjs.append(prj_sql)
-        rndm_union = " UNION ALL ".join(sels_for_prjs)
-        random_view = (
-            f" WITH cats AS ( SELECT ARRAY[{categ_in_list}]::int[] AS ids ),"
-            f"    rndm AS ( SELECT objid, projid FROM"
-            f" ( SELECT projid, objid, "
-            f"          ROW_NUMBER() OVER (PARTITION BY classif_id "
-            f"                             ORDER BY HASHTEXT(orig_id)) rrank "  # TODO predictable random?
-            f"     FROM ( {rndm_union} ) all_objs ) q"
-            f" WHERE rrank <= {self.random_limit} )"
+            selected_cols = SelectClause()
+            for a_col in mapped:
+                selected_cols.add_expr(a_col)
+            table_refs = selected_cols.table_refs()
+            if not table_refs.issubset({"obh", "obf"}):
+                raise ValueError(
+                    f"Unsupported feature tables for random sampling: {sorted(table_refs - {'obh', 'obf'})}"
+                )
+            # Join sampled rndm rows directly to obj_head/obj_field on objid (no second scan)
+            cols = ", ".join(
+                ["rndm.objid", "rndm.classif_id"]
+                + [f"{c} AS {a}" for c, a in zip(mapped, col_aliases)]
+            )
+            joins = ""
+            if "obh" in table_refs:
+                joins += f"JOIN obj_head obh ON obh.objid = rndm.objid AND obh.objid <@ obj_in_prj(:{p}) "
+            if "obf" in table_refs:
+                joins += f"JOIN obj_field obf ON obf.objfid = rndm.objid AND obf.objfid <@ obj_in_prj(:{p}) "
+            flat_sels.append(
+                f"( SELECT {cols} FROM rndm {joins}WHERE rndm.projid = :{p} )"
+            )
+        sql = (
+            "WITH rndm AS ( SELECT objid, projid, classif_id FROM ("
+            " SELECT projid, objid, classif_id,"
+            " ROW_NUMBER() OVER (PARTITION BY classif_id ORDER BY HASHTEXT(orig_id)) rrank"  # TODO predictable random?
+            " FROM ( " + " UNION ALL ".join(rndm_sels) + " ) all_objs"
+            ") q WHERE rrank <= :random_limit ), "
+            "flat AS (" + " UNION ALL ".join(flat_sels) + " ) "
         )
-        sql = sql.replace("WITH flat", ", flat")
-        for prjid in self.prj_ids:
-            sql = sql.replace(
-                f"/*PRJ{prjid}WHERE*/",
-                f"WHERE obh.objid IN ( SELECT objid FROM rndm WHERE projid = {prjid} )",
-            )
-        return random_view + sql
+        return col_aliases, sql, params
 
-    def _add_category_filter(self, sql: str) -> str:
-        categ_in_list = ",".join([str(classif_id) for classif_id in self.categories])
-        sql += " WHERE flat.classif_id IN ({0}) ".format(categ_in_list)
-        return sql
-
-    def amend_sql(self, sql: str) -> str:
-        if self.random_limit is not None:
-            # Note: category filter is also used
-            return self._add_random_limit(sql)
-        elif len(self.categories) > 0:
-            return self._add_category_filter(sql)
-        return sql
+    def amend_sql(self, sql: str, params: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+        if self.random_limit is None and len(self.categories) > 0:
+            # Random-limited queries already filter categories inside rndm
+            params["cats"] = self.categories
+            return sql + " WHERE flat.classif_id = ANY(:cats) ", params
+        return sql, params
 
 
 class PermissionConsistentProjectSet(object):

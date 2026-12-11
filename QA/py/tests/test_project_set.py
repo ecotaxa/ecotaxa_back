@@ -41,6 +41,20 @@ def setup_test_projects_for_column_stats(fastapi, tag: str = "prj_set_tst"):
     return ids
 
 
+def _read_all(prj_set: FeatureConsistentProjectSet):
+    obj_ids = []
+    classif_ids = []
+    features_list = []
+    with prj_set.read_all() as res:
+        for obj_id, classif_id, *vals in res:
+            obj_ids.append(obj_id)
+            classif_ids.append(classif_id)
+            features_list.append(
+                [np.nan if v is None or not np.isfinite(v) else v for v in vals]
+            )
+    return np.array(features_list, dtype=np.float32), obj_ids, classif_ids
+
+
 def test_project_set(fastapi):
     # Functions used during prediction
     ids = setup_test_projects_for_column_stats(fastapi, "prj_set_tst")
@@ -68,10 +82,13 @@ def test_project_set(fastapi):
             "obj.depth_max": 1000.0,
             "obj.depth_min": 600.0,
         }
-        np_learning_set, obj_ids, classif_ids = prj_set.np_read_all()
+        np_learning_set, obj_ids, classif_ids = _read_all(prj_set)
         # Unpredictable ids
         assert len(obj_ids) == len(classif_ids) == 21
-        np_medians_per_feat, np_variances_per_feat = prj_set.np_stats(np_learning_set)
+        np_medians_per_feat = {
+            feat: np.nanmedian(np_learning_set[:, idx])
+            for idx, feat in enumerate(features)
+        }
         assert np_medians_per_feat == {
             "fre.esd": np.float32(1.935),
             "fre.feret": np.float32(53.1),
@@ -99,7 +116,7 @@ def test_project_set(fastapi):
             "obj.depth_max": 600.0,
             "obj.depth_min": 300.0,
         }
-        np_learning_set, obj_ids, classif_ids = prj_set2.np_read_all()
+        _, obj_ids, classif_ids = _read_all(prj_set2)
         assert len(obj_ids) == len(classif_ids) == 2
     with Service() as sce:
         prj_set2 = LimitedInCategoriesProjectSet(
@@ -130,6 +147,6 @@ def test_project_set(fastapi):
                 random_limit=100,  # big enough to keep every matching object
                 categories=[92731, 85012],
             )
-            _np, multi_obj_ids, multi_classif_ids = prj_set_multi.np_read_all()
+            _, multi_obj_ids, multi_classif_ids = _read_all(prj_set_multi)
         assert small_prj_obj_ids.issubset(set(multi_obj_ids))
         assert 85012 in multi_classif_ids
