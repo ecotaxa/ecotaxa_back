@@ -54,6 +54,10 @@ CODE_RE = re.compile(
 )  # Quite strict, just uppercase letters at the end of the name
 
 
+def _by_display_order(a_role: Union[CollectionUserRole, CollectionOrgaRole]) -> int:
+    return a_role.display_order or 0
+
+
 class CollectionBO(object):
     """
     A Collection business object, i.e. as seen from users.
@@ -147,7 +151,10 @@ class CollectionBO(object):
         ord_creator: Dict[str, Any] = {}
         ord_assoc: Dict[str, Any] = {}
         a_user_and_role: CollectionUserRole
-        for a_user_and_role in self._collection.users_by_role:
+        # Members are returned in their display order
+        for a_user_and_role in sorted(
+            self._collection.users_by_role, key=_by_display_order
+        ):
 
             if a_user_and_role.display_order is None:
                 o = 0
@@ -173,7 +180,7 @@ class CollectionBO(object):
                     ord_creator[str(o)].append(
                         str(a_user_and_role.guest.id) + "_" + user_order_type
                     )
-                elif a_user_and_role == COLLECTION_ROLE_ASSOCIATED_PERSON:
+                elif a_user_and_role.role == COLLECTION_ROLE_ASSOCIATED_PERSON:
                     ord_assoc[str(o)].append(
                         str(a_user_and_role.guest.id) + "_" + user_order_type
                     )
@@ -187,7 +194,9 @@ class CollectionBO(object):
         }
         an_org_and_role: CollectionOrgaRole
         provider = COLLECTION_ROLE_INSTITUTION_CODE_PROVIDER
-        for an_org_and_role in self._collection.organisations_by_role:
+        for an_org_and_role in sorted(
+            self._collection.organisations_by_role, key=_by_display_order
+        ):
             if an_org_and_role.display_order is None:
                 o = 0
             else:
@@ -297,9 +306,11 @@ class CollectionBO(object):
             COLLECTION_ROLE_ASSOCIATED_PERSON: associates_key,
         }
         if "user" in by_role:
+            # Only the roles sent are replaced, e.g. sending only the creators keeps the associates
             _usrs = (
                 session.query(CollectionUserRole)
                 .filter(CollectionUserRole.collection_id == coll_id)
+                .filter(CollectionUserRole.role.in_(list(by_role["user"].keys())))
                 .delete()
             )
             # Add all
@@ -325,10 +336,15 @@ class CollectionBO(object):
 
         # Dispatch orgs by role
         if "org" in by_role:
-            # Remove all to avoid diff-ing
+            # Only the roles sent are replaced. The institutionCode provider comes
+            # from the creators, so it is replaced with them.
+            org_roles = list(by_role["org"].keys())
+            if COLLECTION_ROLE_DATA_CREATOR in org_roles:
+                org_roles.append(COLLECTION_ROLE_INSTITUTION_CODE_PROVIDER)
             _ = (
                 session.query(CollectionOrgaRole)
                 .filter(CollectionOrgaRole.collection_id == coll_id)
+                .filter(CollectionOrgaRole.role.in_(org_roles))
                 .delete()
             )
             # Add all

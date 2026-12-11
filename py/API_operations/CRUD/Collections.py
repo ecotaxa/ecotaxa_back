@@ -63,7 +63,7 @@ class CollectionsService(Service):
         present_collection = self.query(current_user_id, collection_id, for_update=True)
         if present_collection is None:
             raise HTTPException(status_code=404, detail="Collection not found")
-        self._exclusive_creator_associate(req)
+        self._exclusive_creator_associate(req, present_collection)
         self._check_titles(collection_id, req)
         try:
             res = present_collection.update(session=self.session, collection_update=req)
@@ -248,16 +248,21 @@ class CollectionsService(Service):
                 )
 
     @staticmethod
-    def _exclusive_creator_associate(req):
-        if "creator_users" not in req or "associate_users" not in req:
+    def _exclusive_creator_associate(req, present: CollectionBO):
+        """
+        A user cannot be both creator and associate. A list not sent is the stored one,
+        as the update keeps it.
+        """
+        if "creator_users" not in req and "associate_users" not in req:
             return
-        if len(req["creator_users"]) > 0 and len(req["associate_users"]) > 0:
-            commonusers = [
-                usr for usr in req["creator_users"] if usr in req["associate_users"]
-            ] + [usr for usr in req["associate_users"] if usr in req["creator_users"]]
-            if len(commonusers) > 0:
-                raise HTTPException(
-                    HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail=[DETAIL_EXCLUSIVE_CREATOR_ASSOCIATE],
-                )
-        return
+        creators = req.get(
+            "creator_users", [usr.id for usr in present.creator_users]
+        ) or []
+        associates = req.get(
+            "associate_users", [usr.id for usr in present.associate_users]
+        ) or []
+        if any(usr in associates for usr in creators):
+            raise HTTPException(
+                HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=[DETAIL_EXCLUSIVE_CREATOR_ASSOCIATE],
+            )

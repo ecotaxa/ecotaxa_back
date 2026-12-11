@@ -530,3 +530,75 @@ def test_collection_patch_persons_without_display_order(fastapi):
             ORDINARY_USER3_USER_ID,
         }
     assert [u["id"] for u in coll["associate_users"]] == [ORDINARY_USER2_USER_ID]
+
+
+def test_collection_patch_one_role_keeps_the_other(fastapi):
+    """Sending only the creators keeps the associates, and the other way round;
+    members come back in their display order."""
+    prj_id = do_test_import(fastapi, "Coll one role prj", instrument="Other scanner")
+    rsp = fastapi.post(
+        COLLECTION_CREATE_URL,
+        headers=ADMIN_AUTH,
+        json={"title": "Coll one role", "project_ids": [prj_id]},
+    )
+    assert rsp.status_code == status.HTTP_200_OK, rsp.text
+    url = COLLECTION_UPDATE_URL.format(collection_id=rsp.json())
+
+    def _get():
+        return fastapi.get(url, headers=ADMIN_AUTH).json()
+
+    def _ids(coll, key):
+        return [m["id"] for m in coll[key]]
+
+    # creators listed in the reverse of their display order
+    rsp = fastapi.patch(
+        url,
+        headers=ADMIN_AUTH,
+        json={
+            "creator_users": [REAL_USER_ID, ORDINARY_USER3_USER_ID],
+            "associate_users": [ORDINARY_USER2_USER_ID],
+            "creator_organisations": ["Coll one role org C"],
+            "associate_organisations": ["Coll one role org A"],
+            "display_order": {
+                "creators": ["%d_u" % ORDINARY_USER3_USER_ID, "%d_u" % REAL_USER_ID],
+                "associates": ["%d_u" % ORDINARY_USER2_USER_ID],
+            },
+        },
+    )
+    assert rsp.status_code == status.HTTP_200_OK, rsp.text
+    coll = _get()
+    assert _ids(coll, "creator_users") == [ORDINARY_USER3_USER_ID, REAL_USER_ID]
+    assert _ids(coll, "associate_users") == [ORDINARY_USER2_USER_ID]
+    creator_orgs = _ids(coll, "creator_organisations")
+    associate_orgs = _ids(coll, "associate_organisations")
+    assert len(creator_orgs) == len(associate_orgs) == 1
+    # only the creators: associates kept
+    rsp = fastapi.patch(
+        url,
+        headers=ADMIN_AUTH,
+        json={
+            "creator_users": [REAL_USER_ID],
+            "creator_organisations": [],
+        },
+    )
+    assert rsp.status_code == status.HTTP_200_OK, rsp.text
+    coll = _get()
+    assert _ids(coll, "creator_users") == [REAL_USER_ID]
+    assert _ids(coll, "creator_organisations") == []
+    assert _ids(coll, "associate_users") == [ORDINARY_USER2_USER_ID]
+    assert _ids(coll, "associate_organisations") == associate_orgs
+    # a stored creator cannot become associate by sending only the associates
+    rsp = fastapi.patch(url, headers=ADMIN_AUTH, json={"associate_users": [REAL_USER_ID]})
+    assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, rsp.text
+    assert _ids(_get(), "associate_users") == [ORDINARY_USER2_USER_ID]
+    # only the associates: creators kept
+    rsp = fastapi.patch(
+        url,
+        headers=ADMIN_AUTH,
+        json={"associate_users": [], "associate_organisations": []},
+    )
+    assert rsp.status_code == status.HTTP_200_OK, rsp.text
+    coll = _get()
+    assert _ids(coll, "creator_users") == [REAL_USER_ID]
+    assert _ids(coll, "associate_users") == []
+    assert _ids(coll, "associate_organisations") == []
