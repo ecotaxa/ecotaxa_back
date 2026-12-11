@@ -723,18 +723,18 @@ rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	View	OPEN
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Annotate	PRIVATE	filtered		same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Annotate	PUBLIC	filtered		same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Annotate	OPEN	filtered		same
-rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Manage	PRIVATE	allow	collections where the user manages every project	same
-rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Manage	PUBLIC	allow	collections where the user manages every project	same
-rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Manage	OPEN	allow	collections where the user manages every project	same
+rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Manage	PRIVATE	allow	collections where the user manages every project, or is an associate user	same
+rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Manage	PUBLIC	allow	collections where the user manages every project, or is an associate user	same
+rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	Manage	OPEN	allow	collections where the user manages every project, or is an associate user	same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	mixed	PRIVATE	filtered		same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	mixed	PUBLIC	filtered		same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	mixed	OPEN	filtered		same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USERS_ADMIN	none	PRIVATE	filtered		same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USERS_ADMIN	none	PUBLIC	filtered		same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USERS_ADMIN	none	OPEN	filtered		same
-rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	APP_ADMIN	-	PRIVATE	allow	collections are filtered out unless the user manages every project	same
-rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	APP_ADMIN	-	PUBLIC	allow	collections are filtered out unless the user manages every project	same
-rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	APP_ADMIN	-	OPEN	allow	collections are filtered out unless the user manages every project	same
+rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	APP_ADMIN	-	PRIVATE	allow	collections are filtered out unless the user manages every project or is an associate user	same
+rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	APP_ADMIN	-	PUBLIC	allow	collections are filtered out unless the user manages every project or is an associate user	same
+rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	APP_ADMIN	-	OPEN	allow	collections are filtered out unless the user manages every project or is an associate user	same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	PRIVATE:Manage+OPEN:none	PRIVATE+OPEN	filtered		same
 rest	list_collections	GET	/collections		ADMINISTRATE	projects	ALL	USER	PRIVATE:Annotate+OPEN:none	PRIVATE+OPEN	filtered		same
 rest	patch_collection	PATCH	/collections/{collection_id}		ADMINISTRATE	projects	ALL	ANONYMOUS	-	PRIVATE	no_token		same
@@ -775,18 +775,18 @@ rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Annotate	PRIVATE	filtered		same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Annotate	PUBLIC	filtered		same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Annotate	OPEN	filtered		same
-rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Manage	PRIVATE	allow	collections where the user manages every project	same
-rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Manage	PUBLIC	allow	collections where the user manages every project	same
-rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Manage	OPEN	allow	collections where the user manages every project	same
+rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Manage	PRIVATE	allow	collections where the user manages every project, or is an associate user	same
+rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Manage	PUBLIC	allow	collections where the user manages every project, or is an associate user	same
+rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	Manage	OPEN	allow	collections where the user manages every project, or is an associate user	same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	mixed	PRIVATE	filtered		same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	mixed	PUBLIC	filtered		same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	mixed	OPEN	filtered		same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USERS_ADMIN	none	PRIVATE	filtered		same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USERS_ADMIN	none	PUBLIC	filtered		same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USERS_ADMIN	none	OPEN	filtered		same
-rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	APP_ADMIN	-	PRIVATE	allow	collections are filtered out unless the user manages every project	same
-rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	APP_ADMIN	-	PUBLIC	allow	collections are filtered out unless the user manages every project	same
-rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	APP_ADMIN	-	OPEN	allow	collections are filtered out unless the user manages every project	same
+rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	APP_ADMIN	-	PRIVATE	allow	collections are filtered out unless the user manages every project or is an associate user	same
+rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	APP_ADMIN	-	PUBLIC	allow	collections are filtered out unless the user manages every project or is an associate user	same
+rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	APP_ADMIN	-	OPEN	allow	collections are filtered out unless the user manages every project or is an associate user	same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	PRIVATE:Manage+OPEN:none	PRIVATE+OPEN	filtered		same
 rest	search_collections	GET	/collections/search		ADMINISTRATE	projects	ALL	USER	PRIVATE:Annotate+OPEN:none	PRIVATE+OPEN	filtered		same
 rest	update_collection	PUT	/collections/{collection_id}		ADMINISTRATE	projects	ALL	ANONYMOUS	-	PRIVATE	no_token		same
@@ -1182,27 +1182,27 @@ rest	get_object_set	POST	/object_set/{project_id}/query		READ	project		USERS_ADM
 rest	get_object_set	POST	/object_set/{project_id}/query		READ	project		APP_ADMIN	-	PRIVATE	allow		same
 rest	get_object_set	POST	/object_set/{project_id}/query		READ	project		APP_ADMIN	-	PUBLIC	allow		same
 rest	get_object_set	POST	/object_set/{project_id}/query		READ	project		APP_ADMIN	-	OPEN	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		ANONYMOUS	-	PRIVATE	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		ANONYMOUS	-	PUBLIC	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		ANONYMOUS	-	OPEN	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	none	PRIVATE	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	none	PUBLIC	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	none	OPEN	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	View	PRIVATE	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	View	PUBLIC	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	View	OPEN	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	Annotate	PRIVATE	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	Annotate	PUBLIC	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	Annotate	OPEN	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	Manage	PRIVATE	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	Manage	PUBLIC	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USER	Manage	OPEN	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USERS_ADMIN	none	PRIVATE	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USERS_ADMIN	none	PUBLIC	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		USERS_ADMIN	none	OPEN	403		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		APP_ADMIN	-	PRIVATE	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		APP_ADMIN	-	PUBLIC	allow		same
-rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		ANNOTATE	project		APP_ADMIN	-	OPEN	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		ANONYMOUS	-	PRIVATE	403		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		ANONYMOUS	-	PUBLIC	403		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		ANONYMOUS	-	OPEN	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	none	PRIVATE	403		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	none	PUBLIC	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	none	OPEN	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	View	PRIVATE	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	View	PUBLIC	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	View	OPEN	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	Annotate	PRIVATE	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	Annotate	PUBLIC	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	Annotate	OPEN	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	Manage	PRIVATE	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	Manage	PUBLIC	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USER	Manage	OPEN	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USERS_ADMIN	none	PRIVATE	403		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USERS_ADMIN	none	PUBLIC	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		USERS_ADMIN	none	OPEN	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		APP_ADMIN	-	PRIVATE	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		APP_ADMIN	-	PUBLIC	allow		same
+rest	get_object_set_similarity_search	POST	/object_set/{project_id}/similarity_search/{object_id}		READ	project		APP_ADMIN	-	OPEN	allow		same
 rest	get_object_set_summary	POST	/object_set/{project_id:int}/summary		READ	project		ANONYMOUS	-	PRIVATE	403		same
 rest	get_object_set_summary	POST	/object_set/{project_id:int}/summary		READ	project		ANONYMOUS	-	PUBLIC	403		same
 rest	get_object_set_summary	POST	/object_set/{project_id:int}/summary		READ	project		ANONYMOUS	-	OPEN	allow		same
