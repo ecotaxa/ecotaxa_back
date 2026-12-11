@@ -1152,6 +1152,12 @@ class _AddedToCollection(BaseModel):
         description="The most restrictive access among the projects in the collection",
         default=False,
     )
+    can_be_administered: bool = Field(
+        title="Can be administered",
+        description="The caller may update, delete and export this collection. "
+        "Always false from the routes by title.",
+        default=False,
+    )
 
 
 class CollectionModel(_AddedToCollection, _CollectionModelFromDB):

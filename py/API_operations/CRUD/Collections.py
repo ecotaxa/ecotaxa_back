@@ -64,7 +64,9 @@ class CollectionsService(Service):
                 Action.ADMINISTRATE,
                 Resource.projects(req["project_ids"]),
             )
-        present_collection = self.query(current_user_id, collection_id, for_update=True)
+        present_collection = self.query(
+            current_user_id, collection_id, Action.ADMINISTRATE
+        )
         if present_collection is None:
             raise HTTPException(status_code=404, detail="Collection not found")
         self._exclusive_creator_associate(req, present_collection)
@@ -105,28 +107,50 @@ class CollectionsService(Service):
         self, qry: Query[Collection], current_user_id: int
     ) -> List[Any]:
         ret = []
+        subject = Subject(current_user_id)
         for a_rec in qry:
             coll_bo = CollectionBO(a_rec)
-            coll_bo._read_composing_projects()
-            checked = self._check_permission(current_user_id, coll_bo.project_ids)
-            if checked is None:
+            if not self._set_rights(coll_bo, subject):
                 continue
             coll_bo.enrich()
             ret.append(coll_bo)
         return ret
 
+    def _can_administer(self, subject: Subject, coll_id: CollectionIDT) -> bool:
+        return self.acl.probe(
+            subject, Action.ADMINISTRATE, Resource.collection(coll_id)
+        ).allowed
+
+    def _set_rights(self, coll_bo: CollectionBO, subject: Subject) -> bool:
+        """
+        Whether the subject may read the collection, setting can_be_administered.
+        """
+        coll_id = coll_bo._collection.id
+        coll_bo.can_be_administered = self._can_administer(subject, coll_id)
+        if coll_bo.can_be_administered:
+            return True
+        return self.acl.probe(subject, Action.READ, Resource.collection(coll_id)).allowed
+
     def query(
-        self, current_user_id: UserIDT, coll_id: CollectionIDT, for_update: bool
+        self, current_user_id: UserIDT, coll_id: CollectionIDT, action: Action
     ) -> Optional[CollectionBO]:
+        """
+        The collection if the user may do the action on it (READ or ADMINISTRATE),
+        else None, missing or not.
+        """
+        for_update = action != Action.READ
         ret = CollectionBO.get_one(
             self.session if for_update else self.ro_session, coll_id
         )
         if ret is None:
             return ret
-        check = self._check_permission(current_user_id, ret.project_ids)
-        if check is None:
-            return None
-        return ret
+        subject = Subject(current_user_id)
+        if for_update:
+            ret.can_be_administered = self._can_administer(subject, coll_id)
+            allowed = ret.can_be_administered
+        else:
+            allowed = self._set_rights(ret, subject)
+        return ret if allowed else None
 
     def query_by_title(self, title: str) -> CollectionBO:
         # Return a unique collection from its title
@@ -143,23 +167,13 @@ class CollectionsService(Service):
         return ret[0]
 
     def delete(self, current_user_id: UserIDT, coll_id: CollectionIDT) -> int:
-        collection = self.query(current_user_id, coll_id, for_update=True)
+        collection = self.query(current_user_id, coll_id, Action.ADMINISTRATE)
         assert collection is not None, NOT_FOUND
         ret = CollectionBO.delete(self.session, coll_id)
         if ret:
             return coll_id
         else:
             raise HTTPException(status_code=409, detail=DETAIL_COLLECTION_PUBLISHED)
-
-    def _check_permission(
-        self, user_id: UserIDT, project_ids: ProjectIDListT
-    ) -> Optional[ProjectIDListT]:
-        """
-        The project ids if the user may administrate all of them, else None.
-        """
-        if not self._can_administrate(user_id, project_ids):
-            return None
-        return project_ids
 
     def _can_administrate(self, user_id: UserIDT, project_ids: ProjectIDListT) -> bool:
         """

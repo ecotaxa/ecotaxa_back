@@ -171,7 +171,7 @@ from API_operations.imports.Import import FileImport
 from API_operations.imports.SimpleImport import SimpleImport
 from BG_operations.BackgroundWorker import BackgroundWorker
 from BG_operations.ResourceCleaner import ResourceCleaner
-from BO.AccessControl import AccessDenied, ResourceNotFound
+from BO.AccessControl import AccessDenied, Action, ResourceNotFound
 from BO.AccessRules import access, Rules
 from BO.Classification import HistoricalClassification, ClassifIDT
 from BO.Collection import (
@@ -1190,7 +1190,7 @@ def create_collection(
 @app_router.get(
     "/collections",
     operation_id="list_collections",
-    openapi_extra=access(Rules.PROJECT_MANAGE_FILTER),
+    openapi_extra=access(Rules.COLLECTION_READ_FILTER),
     tags=["collections"],
     response_model=List[CollectionModel],
 )
@@ -1212,7 +1212,7 @@ def list_collections(
     """
     **Search for collections.**
 
-    Note: Only collections where the current user is manager are returned. All collections are returned if the user is application administrator
+    Note: Only collections where the current user manages every project, or is an associate user, are returned. All collections are returned if the user is application administrator. `can_be_administered` tells which ones the user may update, delete and export.
     """
     with CollectionsService() as sce:
         with RightsThrower():
@@ -1223,7 +1223,7 @@ def list_collections(
 @app_router.get(
     "/collections/search",
     operation_id="search_collections",
-    openapi_extra=access(Rules.PROJECT_MANAGE_FILTER),
+    openapi_extra=access(Rules.COLLECTION_READ_FILTER),
     tags=["collections"],
     response_model=List[CollectionModel],
 )
@@ -1245,7 +1245,7 @@ def search_collections(
     """
     **Search for collections.**
 
-    Note: Only manageable collections are returned.
+    Note: Only collections where the current user manages every project, or is an associate user, are returned. `can_be_administered` tells which ones the user may update, delete and export.
     """
     with CollectionsService() as sce:
         with RightsThrower():
@@ -1344,7 +1344,7 @@ def collection_aggregated_projects_properties(
 @app_router.get(
     "/collections/{collection_id}",
     operation_id="get_collection",
-    openapi_extra=access(Rules.PROJECT_MANAGE_HIDE),
+    openapi_extra=access(Rules.COLLECTION_READ_HIDE),
     tags=["collections"],
     response_model=CollectionModel,
 )
@@ -1359,12 +1359,12 @@ def get_collection(
     """
     Returns **information about the collection** corresponding to the given id.
 
-    Note: The collection is returned only if manageable.
+    Note: The collection is returned only if manageable, or to its associate users. `can_be_administered` tells if the user may update, delete and export it.
     """
     with CollectionsService() as sce:
         with RightsThrower():
             present_collection = sce.query(
-                current_user, collection_id, for_update=False
+                current_user, collection_id, Action.READ
             )
         if present_collection is None:
             raise HTTPException(status_code=404, detail="Collection not found")
@@ -1374,7 +1374,7 @@ def get_collection(
 @app_router.put(
     "/collections/{collection_id}",
     operation_id="update_collection",
-    openapi_extra=access(Rules.PROJECT_MANAGE),
+    openapi_extra=access(Rules.COLLECTION_MANAGE),
     tags=["collections"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -1404,7 +1404,7 @@ def update_collection(
 @app_router.patch(
     "/collections/{collection_id}",
     operation_id="patch_collection",
-    openapi_extra=access(Rules.PROJECT_MANAGE),
+    openapi_extra=access(Rules.COLLECTION_MANAGE),
     tags=["collections"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -1434,7 +1434,7 @@ def patch_collection(
 @app_router.post(
     "/collections/export/darwin_core",
     operation_id="darwin_core_format_export",
-    openapi_extra=access(Rules.PROJECT_MANAGE),
+    openapi_extra=access(Rules.COLLECTION_MANAGE),
     tags=["collections"],
     response_model=ExportRsp,
 )
@@ -1468,7 +1468,7 @@ def darwin_core_format_export(
 @app_router.delete(
     "/collections/{collection_id}",
     operation_id="erase_collection",
-    openapi_extra=access(Rules.PROJECT_MANAGE_HIDE),
+    openapi_extra=access(Rules.COLLECTION_MANAGE_HIDE),
     tags=["collections"],
     responses={200: {"content": {"application/json": {"example": 0}}}},
     response_model=int,

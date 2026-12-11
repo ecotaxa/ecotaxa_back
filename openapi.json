@@ -1723,7 +1723,7 @@
           "collections"
         ],
         "summary":"List Collections",
-        "description":"**Search for collections.**\n\nNote: Only collections where the current user is manager are returned. All collections are returned if the user is application administrator",
+        "description":"**Search for collections.**\n\nNote: Only collections where the current user manages every project, or is an associate user, are returned. All collections are returned if the user is application administrator. `can_be_administered` tells which ones the user may update, delete and export.",
         "operationId":"list_collections",
         "security":[
           {
@@ -1785,7 +1785,7 @@
             }
           }
         },
-        "x-access-rule":"PROJECT_MANAGE_FILTER"
+        "x-access-rule":"COLLECTION_READ_FILTER"
       }
     },
     "/collections/search":{
@@ -1794,7 +1794,7 @@
           "collections"
         ],
         "summary":"Search Collections",
-        "description":"**Search for collections.**\n\nNote: Only manageable collections are returned.",
+        "description":"**Search for collections.**\n\nNote: Only collections where the current user manages every project, or is an associate user, are returned. `can_be_administered` tells which ones the user may update, delete and export.",
         "operationId":"search_collections",
         "security":[
           {
@@ -1855,7 +1855,7 @@
             }
           }
         },
-        "x-access-rule":"PROJECT_MANAGE_FILTER"
+        "x-access-rule":"COLLECTION_READ_FILTER"
       }
     },
     "/collections/by_title":{
@@ -2011,7 +2011,7 @@
           "collections"
         ],
         "summary":"Get Collection",
-        "description":"Returns **information about the collection** corresponding to the given id.\n\nNote: The collection is returned only if manageable.",
+        "description":"Returns **information about the collection** corresponding to the given id.\n\nNote: The collection is returned only if manageable, or to its associate users. `can_be_administered` tells if the user may update, delete and export it.",
         "operationId":"get_collection",
         "security":[
           {
@@ -2054,7 +2054,7 @@
             }
           }
         },
-        "x-access-rule":"PROJECT_MANAGE_HIDE"
+        "x-access-rule":"COLLECTION_READ_HIDE"
       },
       "put":{
         "tags":[
@@ -2112,7 +2112,7 @@
             }
           }
         },
-        "x-access-rule":"PROJECT_MANAGE"
+        "x-access-rule":"COLLECTION_MANAGE"
       },
       "patch":{
         "tags":[
@@ -2170,7 +2170,7 @@
             }
           }
         },
-        "x-access-rule":"PROJECT_MANAGE"
+        "x-access-rule":"COLLECTION_MANAGE"
       },
       "delete":{
         "tags":[
@@ -2222,7 +2222,7 @@
             }
           }
         },
-        "x-access-rule":"PROJECT_MANAGE_HIDE"
+        "x-access-rule":"COLLECTION_MANAGE_HIDE"
       }
     },
     "/collections/export/darwin_core":{
@@ -2270,7 +2270,7 @@
             "BearerOrCookieAuth":[]
           }
         ],
-        "x-access-rule":"PROJECT_MANAGE"
+        "x-access-rule":"COLLECTION_MANAGE"
       }
     },
     "/projects":{
@@ -8933,6 +8933,12 @@
             "type":"boolean",
             "title":"Is the collection private.",
             "description":"The most restrictive access among the projects in the collection",
+            "default":false
+          },
+          "can_be_administered":{
+            "type":"boolean",
+            "title":"Can be administered",
+            "description":"The caller may update, delete and export this collection. Always false from the routes by title.",
             "default":false
           }
         },

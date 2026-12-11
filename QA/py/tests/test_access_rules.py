@@ -87,6 +87,23 @@ MEASURED = {
         "G22",
         "anon nt · user:none filt · user:View filt · user:Annotate filt · user:Manage ✓ · uadm:none filt · admin ✓",
     ),
+    # collection rules: not probed yet, the policy of COLLECTION_ACCESS_PLAN.md
+    Rules.COLLECTION_READ_HIDE: (
+        "-",
+        "anon nt · user:none 404 · user:associate ✓ · user:Manage ✓ · uadm:none 404 · admin ✓",
+    ),
+    Rules.COLLECTION_READ_FILTER: (
+        "-",
+        "anon nt · user:none filt · user:associate ✓ · user:Manage ✓ · uadm:none filt · admin ✓",
+    ),
+    Rules.COLLECTION_MANAGE: (
+        "-",
+        "anon nt · user:none ✗ · user:associate ✗ · user:Manage ✓ · uadm:none ✗ · admin ✓",
+    ),
+    Rules.COLLECTION_MANAGE_HIDE: (
+        "-",
+        "anon nt · user:none 404 · user:associate 404 · user:Manage ✓ · uadm:none 404 · admin ✓",
+    ),
     Rules.PROJECT_EXPORT: (
         "G10",
         "anon nt · user:none ✗✗✓ · user:View ✗✗✓ · user:Annotate ✓ · user:Manage ✓ · uadm:none ✗✗✓ · admin ✓",

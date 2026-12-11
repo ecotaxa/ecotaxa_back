@@ -48,6 +48,7 @@ class Res(Enum):
     GLOBAL = "global"  # the application (roles, being logged in)
     PROJECT = "project"  # one project, or a set of projects / objects
     JOB = "job"  # one job, decided by ownership
+    COLLECTION = "collection"  # one collection, decided by its projects and associates
 
 
 class Token(Enum):
@@ -96,6 +97,9 @@ PRIV_RELATIONS = (NO_PRIV, VIEW, ANNOTATE, MANAGE)
 # A set made of one project the subject manages and one where it has no privilege
 MIXED = "mixed"
 OWNER, OTHER = "owner", "other"
+# On a collection: associate user of it (role A), no privilege on its projects
+ASSOCIATE = "associate"
+COLLECTION_RELATIONS = (NO_PRIV, ASSOCIATE, MANAGE)
 
 NO_ACCESS = "-"
 PRIVATE, PUBLIC, OPEN = "PRIVATE", "PUBLIC", "OPEN"
@@ -150,6 +154,14 @@ class Rules:
         "Manage privilege on the project; others get 404.")
     PROJECT_MANAGE_FILTER = Rule("PROJECT_MANAGE_FILTER", ACT_ADMINISTRATE, _R.PROJECT, _T.REQUIRED, _F.FILTER,
         "Only the projects the caller manages are returned.")
+    COLLECTION_READ_HIDE = Rule("COLLECTION_READ_HIDE", ACT_READ, _R.COLLECTION, _T.REQUIRED, _F.HIDE,
+        "Read a collection: Manage privilege on every project, or associate user of the collection; others get 404.")
+    COLLECTION_READ_FILTER = Rule("COLLECTION_READ_FILTER", ACT_READ, _R.COLLECTION, _T.REQUIRED, _F.FILTER,
+        "Only the collections the caller manages (every project) or is an associate user of are returned.")
+    COLLECTION_MANAGE = Rule("COLLECTION_MANAGE", ACT_ADMINISTRATE, _R.COLLECTION, _T.REQUIRED, _F.DENY,
+        "Manage privilege on every project of the collection.")
+    COLLECTION_MANAGE_HIDE = Rule("COLLECTION_MANAGE_HIDE", ACT_ADMINISTRATE, _R.COLLECTION, _T.REQUIRED, _F.HIDE,
+        "Manage privilege on every project of the collection; others get 404.")
     PROJECT_EXPORT = Rule("PROJECT_EXPORT", ACT_EXPORT, _R.PROJECT, _T.REQUIRED, _F.DENY,
         "Export without images: Annotate privilege, or any user if the project is OPEN.")
     PROJECT_EXPORT_FULL = Rule("PROJECT_EXPORT_FULL", ACT_EXPORT_FULL, _R.PROJECT, _T.REQUIRED, _F.DENY,
@@ -238,6 +250,10 @@ def _allowed(rule_: Rule, subject: str, relation: str, access: str) -> bool:
         return decide_project(_facts(subject, privilege), _level(access), rule_.action)
     if rule_.resource == Res.JOB:
         return relation == OWNER
+    if rule_.resource == Res.COLLECTION:
+        if rule_.action == ACT_READ and relation == ASSOCIATE:
+            return True
+        return relation == MANAGE
     # Res.GLOBAL
     if rule_.action is None:
         return True
@@ -248,7 +264,8 @@ def expected(rule_: Rule, subject: str, relation: str, access: str) -> str:
     """The answer the API must give to ``subject`` calling an entry point with ``rule_``.
 
     ``relation``: privilege on the project(s) (``none``, ``View``…, ``mixed``,
-    ``PRIVATE:<p>+OPEN:<p>``), ``owner`` / ``other`` for a job, else ``-``.
+    ``PRIVATE:<p>+OPEN:<p>``), ``owner`` / ``other`` for a job, ``none`` /
+    ``associate`` / ``Manage`` (on every project) for a collection, else ``-``.
     ``access``: the project access level, ``PRIVATE+OPEN``, or ``-``.
     """
     if subject == ANONYMOUS and rule_.token == Token.REQUIRED:
@@ -277,6 +294,10 @@ def _relations(rule_: Rule, subject: str, multi: bool) -> List[str]:
         return list(PRIV_RELATIONS) + ([MIXED] if multi else [])
     if rule_.resource == Res.JOB:
         return [OWNER, OTHER]
+    if rule_.resource == Res.COLLECTION:
+        if subject == USERS_ADMIN:
+            return [NO_PRIV]
+        return list(COLLECTION_RELATIONS)
     return [NO_RELATION]
 
 

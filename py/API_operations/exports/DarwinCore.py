@@ -247,12 +247,11 @@ class DarwinCoreExport(JobServiceBase):
         """
         Initial run, basically just create the job, after permission check.
         """
-        project_ids = [a_project.projid for a_project in self.collection.projects]
         logger.info("---------- verify collection permission -----------")
-        self.rw_acl.enforce(
+        self.acl.enforce(
             Subject(self.current_user_id),
             Action.ADMINISTRATE,
-            Resource.projects(project_ids),
+            Resource.collection(self.collection.id),
         )
         logger.info("---------- verify collection access -----------")
         if self.the_collection.is_private:

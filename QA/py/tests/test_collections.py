@@ -123,6 +123,7 @@ def test_collection_lifecycle(fastapi, who):
         "short_title": None,
         "display_order": {"associates": [], "creators": []},
         "is_private": False,
+        "can_be_administered": True,
     }
 
     # Update the abstract
@@ -214,6 +215,7 @@ def test_collection_lifecycle(fastapi, who):
             "associates": ["%d_o" % associate_org_id],
         },
         "is_private": False,
+        "can_be_administered": True,
     }
     assert found == [expected_collection_data]
 

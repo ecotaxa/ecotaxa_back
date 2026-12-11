@@ -79,6 +79,8 @@ class CollectionBO(object):
         self.associate_organisations: List[Organization] = []
         self.code_provider_org: Optional[str] = None
         self.display_order: Dict[str, Any] = {creators_key: [], associates_key: []}
+        # Whether the caller may update, delete and export it, set by the service
+        self.can_be_administered: bool = False
         self.is_private: bool = (
             len(
                 [

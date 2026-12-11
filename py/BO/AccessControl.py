@@ -48,6 +48,12 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tup
 
 from BO.DataLicense import AccessLevelEnum
 from BO.ProjectPrivilege import ProjectPrivilegeBO
+from DB.Collection import (
+    COLLECTION_ROLE_ASSOCIATED_PERSON,
+    Collection,
+    CollectionProject,
+    CollectionUserRole,
+)
 from DB.Project import Project, ProjectIDT
 from DB.User import Role, User, UserStatus
 from DB.ProjectPrivilege import ProjectPrivilege
@@ -286,6 +292,7 @@ class ResourceKind(IntEnum):
     GLOBAL = 4
     USER_RECORD = 5
     JOB = 6
+    COLLECTION = 7
 
 
 @dataclass(frozen=True)
@@ -297,6 +304,7 @@ class Resource:
     object_ids: Sequence[int] = ()
     target_user_id: Optional[int] = None
     owner_id: Optional[int] = None
+    collection_id: Optional[int] = None
 
     @classmethod
     def project(cls, prj_id: ProjectIDT) -> "Resource":
@@ -321,6 +329,10 @@ class Resource:
     @classmethod
     def job(cls, owner_id: Optional[int]) -> "Resource":
         return cls(ResourceKind.JOB, owner_id=owner_id)
+
+    @classmethod
+    def collection(cls, coll_id: int) -> "Resource":
+        return cls(ResourceKind.COLLECTION, collection_id=coll_id)
 
 
 @dataclass
@@ -431,6 +443,8 @@ class AccessControl:
             return self._decide_user_record(subject, resource)
         if resource.kind == ResourceKind.JOB:
             return self._decide_job(subject, resource)
+        if resource.kind == ResourceKind.COLLECTION:
+            return self._decide_collection(subject, action, resource)
         raise NotImplementedError(resource.kind)
 
     # -- project / projects / object set ---------------------------------
@@ -550,6 +564,55 @@ class AccessControl:
             Role.APP_ADMINISTRATOR
         )
         return Decision(allowed, user=usr, reason="" if allowed else NOT_AUTHORIZED)
+
+    # -- collection: its projects, or being one of its associate users -------
+    def _decide_collection(
+        self, subject: Subject, action: ActionT, resource: Resource
+    ) -> Decision:
+        """
+        ADMINISTRATE: Manage on every project of the collection (or app admin).
+        READ: the same, or being an associate user (role A) of the collection.
+        An empty collection is administrable by nobody, readable by its associates.
+        Projects of a collection are not pushed to the recent projects.
+        """
+        usr = subject.user(self.session)
+        if usr is None:
+            # Subject first, as for projects
+            return Decision(False, reason=NOT_AUTHORIZED)
+        code = _code(action)
+        if code not in (ACT_READ, ACT_ADMINISTRATE):
+            return Decision(False, user=usr, reason=NOT_AUTHORIZED)
+        coll_id = resource.collection_id
+        qry = (
+            select(Collection.id, CollectionProject.project_id)
+            .outerjoin(CollectionProject, CollectionProject.collection_id == Collection.id)
+            .where(Collection.id == coll_id)
+        )
+        rows = self.session.execute(qry).all()
+        if not rows:
+            return Decision(False, user=usr, reason=NOT_FOUND)
+        prj_ids = [prj_id for _, prj_id in rows if prj_id is not None]
+        if code == ACT_READ and self._is_collection_associate(usr, coll_id):
+            return Decision(True, user=usr)
+        if not prj_ids:
+            return Decision(False, user=usr, reason=NOT_AUTHORIZED)
+        on_projects = self._decide_projects(
+            subject, ACT_ADMINISTRATE, Resource.projects(prj_ids)
+        )
+        allowed = on_projects.allowed
+        return Decision(allowed, user=usr, reason="" if allowed else NOT_AUTHORIZED)
+
+    def _is_collection_associate(self, usr: User, coll_id: Optional[int]) -> bool:
+        qry = (
+            select(CollectionUserRole.user_id)
+            .where(
+                CollectionUserRole.collection_id == coll_id,
+                CollectionUserRole.user_id == usr.id,
+                CollectionUserRole.role == COLLECTION_ROLE_ASSOCIATED_PERSON,
+            )
+            .limit(1)
+        )
+        return self.session.scalars(qry).first() is not None
 
 
 def _highest_priv(facts: SubjectFacts, privileges: Set[str]) -> str:

@@ -19,10 +19,10 @@ project_set_get_column_stats	*	TODO: column stats of any project, no check found
 project_collections	*	TODO: collections of any project, PRIVATE included (no check)
 reclassif_project_stats	*	TODO: reclassification history of any project, PRIVATE included (no check)
 reclassif_stats	*	global reclassification stats for the given taxa
-list_collections	*:Manage	collections where the user manages every project
-list_collections	*	collections are filtered out unless the user manages every project
-search_collections	*:Manage	collections where the user manages every project
-search_collections	*	collections are filtered out unless the user manages every project
+list_collections	*:Manage	collections where the user manages every project, or is an associate user
+list_collections	*	collections are filtered out unless the user manages every project or is an associate user
+search_collections	*:Manage	collections where the user manages every project, or is an associate user
+search_collections	*	collections are filtered out unless the user manages every project or is an associate user
 collection_aggregated_projects_properties	*	aggregated properties of any projects; can_be_administered=true only if Manage on all
 get_users	USERS_ADMIN	all users
 get_users	APP_ADMIN	all users
