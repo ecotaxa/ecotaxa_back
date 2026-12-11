@@ -13,7 +13,7 @@ from fastapi import HTTPException, status
 from fastapi import UploadFile
 
 from API_models.filesystem import DirectoryEntryModel, DirectoryModel
-from BO.Rights import NOT_AUTHORIZED
+from BO.AccessControl import NOT_AUTHORIZED, ResourceNotFound
 from BO.User import UserIDT
 from DB.User import User
 from FS.CommonDir import CommonFolder
@@ -113,13 +113,14 @@ class UserFilesFolderService(Service):
     def list_and_format(
         a_dir: Union[UserFilesDirectory, CommonFolder], sub_path: str
     ) -> DirectoryModel:
-        assert ".." not in sub_path, "Not found"
+        if ".." in sub_path:
+            raise ResourceNotFound()
         try:
             listing = a_dir.list(sub_path)
         except FileNotFoundError:
             # Prevent hammering on the endpoint
             time.sleep(0.5)
-            assert False, "Not found"
+            raise ResourceNotFound()
         except Exception as e:
             raise HTTPException(status_code=500, detail=DETAIL_UNKNOWN_ERROR)
 

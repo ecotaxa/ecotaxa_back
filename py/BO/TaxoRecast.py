@@ -11,8 +11,7 @@ from typing import Tuple, Union, Optional, List
 from sqlalchemy.orm import Session
 
 from BO.Collection import CollectionIDT
-from BO.AccessControl import AccessControl, Action, Resource, Subject
-from BO.Rights import NOT_FOUND
+from BO.AccessControl import AccessControl, Action, Resource, ResourceNotFound, Subject
 from BO.Taxonomy import TaxonBO, WoRMSBO
 from DB.Collection import CollectionProject
 from DB.Project import Project, ProjectIDT
@@ -46,7 +45,8 @@ class TaxoRecastBO(object):
                 .filter(CollectionProject.collection_id == target_id)
                 .all()
             )
-            assert len(ret) > 0, NOT_FOUND
+            if len(ret) == 0:
+                raise ResourceNotFound()
             # The query returns rows, the rights check needs the ids
             project_ids = [a_row[0] for a_row in ret]
         else:

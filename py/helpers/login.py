@@ -17,7 +17,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from API_operations.helpers.Service import Service
-from BO.Rights import NOT_AUTHORIZED
+from BO.AccessControl import NOT_AUTHORIZED, AccessDenied
 from BO.User import UserBO
 from DB.User import User, UserStatus, UserQuality
 from helpers.AppConfig import Config, ConfigKey
@@ -156,7 +156,8 @@ class LoginService(Service):
     def authenticate(self, username: str, password: str) -> User:
         # Fetch the one and only user
         # username is an email - check before
-        assert username is not None, NOT_AUTHORIZED
+        if username is None:
+            raise AccessDenied()
         account_validation = self.config.get_account_validation() == "on"
         # if account validation is "on" and account is pending
 
@@ -173,11 +174,13 @@ class LoginService(Service):
                 db_users = [
                     u for u in db_users if u.status == UserStatus.inactive.value
                 ]
-        assert len(db_users) == 1, NOT_AUTHORIZED
+        if len(db_users) != 1:
+            raise AccessDenied()
         the_user: User = db_users[0]
         # verif even user is not active , in order to let modify email only if mail_status is False
         verif_ok = self.verify_and_update_password(password, the_user)
-        assert verif_ok == True, NOT_AUTHORIZED
+        if verif_ok != True:
+            raise AccessDenied()
         is_strong = UserBO.is_strong_password(password)
         # Check if record already exists
         quality = (
@@ -280,4 +283,5 @@ class LoginService(Service):
                 status_code=401,
                 detail=[detail],
             )
-        assert the_user.status == UserStatus.active.value, NOT_AUTHORIZED
+        if the_user.status != UserStatus.active.value:
+            raise AccessDenied()

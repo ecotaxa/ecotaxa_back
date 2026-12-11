@@ -10,9 +10,8 @@ from pathlib import Path
 from typing import Tuple, List, Any, Dict, Optional
 
 from BG_operations.JobsManager import JobsManager
-from BO.AccessControl import AccessDenied, Action, Resource, Subject
+from BO.AccessControl import AccessDenied, Action, Resource, ResourceNotFound, Subject
 from BO.Job import JobBO
-from BO.Rights import NOT_FOUND
 from DB.Job import JobIDT, DBJobStateEnum, Job
 from DB.User import UserIDT
 from FS.TempDirForTasks import TempDirForTasks
@@ -75,7 +74,8 @@ class JobCRUDService(Service):
         """
         # Sanity & security checks
         job = self.ro_session.get(Job, job_id)
-        assert job is not None, NOT_FOUND
+        if job is None:
+            raise ResourceNotFound()
         # Its owner or an app admin
         self.acl.enforce(
             Subject(current_user_id), Action.READ, Resource.job(job.owner_id)
@@ -88,14 +88,15 @@ class JobCRUDService(Service):
         """
         # Sanity & security checks before acquiring the FOR UPDATE row lock
         ro_job = self.ro_session.get(Job, job_id)
-        assert ro_job is not None, NOT_FOUND
+        if ro_job is None:
+            raise ResourceNotFound()
         subject = Subject(current_user_id)
         self.acl.enforce(subject, Action.READ, Resource.job(ro_job.owner_id))
 
         try:
             job = JobBO.get_for_update(self.session, job_id)
         except ValueError:
-            assert False, NOT_FOUND
+            raise ResourceNotFound()
         # Again on the locked row, the owner could have changed in between
         if not self.acl.probe(subject, Action.READ, Resource.job(job.owner_id)):
             self.session.rollback()

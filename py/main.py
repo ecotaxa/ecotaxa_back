@@ -202,7 +202,6 @@ from helpers.fastApiUtils import (
     internal_server_error_handler,
     dump_openapi,
     get_current_user,
-    RightsThrower,
     get_optional_current_user,
     MyORJSONResponse,
     ValidityThrower,
@@ -343,8 +342,7 @@ def login(params: LoginReq = Body(...)) -> str:
     *Deprecated*, use **/token** which returns a short-lived access token and a refresh token.
     """
     with LoginService() as sce:
-        with RightsThrower():
-            ret = sce.validate_login(params.username, params.password)
+        ret = sce.validate_login(params.username, params.password)
     return str(ret)
 
 
@@ -367,8 +365,7 @@ def token(request: Request, form: OAuth2PasswordRequestForm = Depends()) -> Toke
     Only the most recent logins of a user stay valid, older sessions are revoked.
     """
     with LoginService() as sce:
-        with RightsThrower():
-            user = sce.authenticate(form.username, form.password)
+        user = sce.authenticate(form.username, form.password)
     with RefreshTokenService() as rts:
         return rts.issue(user.id, request.headers.get("user-agent"))
 
@@ -481,7 +478,7 @@ def update_user(
     - An ordinary user cannot update anything for another user.
     """
     with UserService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             sce.update_user(current_user, user_id, user)
 
     with DBSyncService(User, User.id, user_id) as ssce:
@@ -522,7 +519,7 @@ def create_user(
     then no_bot is a pair [remote IP, reCAPTCHA response].
     """
     with UserService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             new_user_id: UserIDT = sce.create_user(current_user, user, no_bot, token)
     with DBSyncService(User, User.id, new_user_id) as ssce:
         ssce.wait()
@@ -561,9 +558,8 @@ def get_current_user_prefs(
 
     Available keys are **cwd**, **img_import** and **filters**.
     """
-    with RightsThrower():
-        with UserService() as sce:
-            return sce.get_preferences_per_project(current_user, project_id, key)
+    with UserService() as sce:
+        return sce.get_preferences_per_project(current_user, project_id, key)
 
 
 @app_router.put(
@@ -790,7 +786,7 @@ def reset_user_password(
     then no_bot is a pair [remote IP, reCAPTCHA response].
     """
     with UserService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             user_id = sce.reset_password(current_user, resetreq, no_bot, token)
             if token and user_id != -1:  # User was modified maybe
                 with DBSyncService(User, User.id, user_id) as ssce:
@@ -865,8 +861,7 @@ def search_edmo_organizations(
     🔒 Any logged user, or an unlogged user creating an account, with the token received by email.
     """
     with OrganizationService() as sce:
-        with RightsThrower():
-            found = sce.search_edmo(current_user, name, token)
+        found = sce.search_edmo(current_user, name, token)
     return [EDMOOrganizationModel(code=org.code, name=org.name) for org in found]
 
 
@@ -899,8 +894,7 @@ def search_ror_organizations(
     🔒 Any logged user, or an unlogged user creating an account, with the token received by email.
     """
     with OrganizationService() as sce:
-        with RightsThrower():
-            found = sce.search_ror(current_user, name, token)
+        found = sce.search_ror(current_user, name, token)
     return [ROROrganizationModel(ror_id=org.ror_id, name=org.name) for org in found]
 
 
@@ -939,8 +933,7 @@ def get_organizations(
     """
     with OrganizationService() as sce:
         org_ids = _split_num_list(ids)
-        with RightsThrower():
-            organizations = sce.list(current_user, org_ids)
+        organizations = sce.list(current_user, org_ids)
     return organizations
 
 
@@ -975,7 +968,7 @@ def create_organization(
     name: when found, it gets the official name and the edmo:<code> or ror:<id> reference.
     """
     with OrganizationService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             org: OrganizationIDT = sce.create_organization(
                 current_user, organization, token
             )
@@ -1003,7 +996,7 @@ def update_organization(
     - An administrator or user administrator or manager user can change any field with respect of consistency.
     """
     with OrganizationService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             sce.update_organization(current_user, organization_id, organization)
 
 
@@ -1066,7 +1059,7 @@ def create_guest(
     then no_bot is a pair [remote IP, reCAPTCHA response].
     """
     with GuestService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             new_guest: GuestIDT = sce.create_guest(current_user, guest)
     return new_guest
 
@@ -1092,7 +1085,7 @@ def update_guest(
     - An administrator or user administrator or manager user can change any field with respect of consistency.
     """
     with GuestService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             sce.update_guest(current_user, guest_id, guest)
 
 
@@ -1184,8 +1177,7 @@ def create_collection(
     Note: 'manage' right is required on all underlying projects.
     """
     with CollectionsService() as sce:
-        with RightsThrower():
-            ret = sce.create(current_user, params)
+        ret = sce.create(current_user, params)
     return ret
 
 
@@ -1217,8 +1209,7 @@ def list_collections(
     Note: Only collections where the current user manages every project, or is an associate user, are returned. All collections are returned if the user is application administrator. `can_be_administered` tells which ones the user may update, delete and export.
     """
     with CollectionsService() as sce:
-        with RightsThrower():
-            matching_collections = sce.list(current_user, collection_ids)
+        matching_collections = sce.list(current_user, collection_ids)
         return [CollectionModel.model_validate(c) for c in matching_collections]
 
 
@@ -1250,8 +1241,7 @@ def search_collections(
     Note: Only collections where the current user manages every project, or is an associate user, are returned. `can_be_administered` tells which ones the user may update, delete and export.
     """
     with CollectionsService() as sce:
-        with RightsThrower():
-            matching_collections = sce.search(current_user, title)
+        matching_collections = sce.search(current_user, title)
         return [CollectionModel.model_validate(c) for c in matching_collections]
 
 
@@ -1278,8 +1268,7 @@ def collection_by_title(
     ⚠️ DO NOT MODIFY BEHAVIOR ⚠️
     """
     with CollectionsService() as sce:
-        with RightsThrower():
-            matching_collection = sce.query_by_title(q)
+        matching_collection = sce.query_by_title(q)
         return CollectionModel.model_validate(matching_collection)
 
 
@@ -1306,8 +1295,7 @@ def collection_by_short_title(
     ⚠️ DO NOT MODIFY BEHAVIOR ⚠️
     """
     with CollectionsService() as sce:
-        with RightsThrower():
-            matching_collection = sce.query_by_short_title(q)
+        matching_collection = sce.query_by_short_title(q)
         return CollectionModel.model_validate(matching_collection)
 
 
@@ -1334,9 +1322,8 @@ def collection_aggregated_projects_properties(
     Note: 'manage' right is required on all underlying projects.
     """
     with CollectionsService() as sce:
-        with RightsThrower():
-            prj_ids = _split_num_list(project_ids)
-            ret = sce.aggregated_from_projects(current_user, prj_ids)
+        prj_ids = _split_num_list(project_ids)
+        ret = sce.aggregated_from_projects(current_user, prj_ids)
     if isinstance(ret, str):
         raise HTTPException(status_code=404, detail=ret)
     # TODO: Mettre les syncs dans les services, moins dégeu
@@ -1364,10 +1351,9 @@ def get_collection(
     Note: The collection is returned only if manageable, or to its associate users. `can_be_administered` tells if the user may update, delete and export it.
     """
     with CollectionsService() as sce:
-        with RightsThrower():
-            present_collection = sce.query(
-                current_user, collection_id, Action.READ
-            )
+        present_collection = sce.query(
+            current_user, collection_id, Action.READ
+        )
         if present_collection is None:
             raise HTTPException(status_code=404, detail="Collection not found")
         return CollectionModel.model_validate(present_collection)
@@ -1399,8 +1385,7 @@ def update_collection(
     """
     collection_update = collection.model_dump()
     with CollectionsService() as sce:
-        with RightsThrower():
-            sce.update(current_user, collection_id, collection_update)
+        sce.update(current_user, collection_id, collection_update)
 
 
 @app_router.patch(
@@ -1429,8 +1414,7 @@ def patch_collection(
     """
     collection_update = collection.model_dump(exclude_unset=True)
     with CollectionsService() as sce:
-        with RightsThrower():
-            sce.update(current_user, collection_id, collection_update)
+        sce.update(current_user, collection_id, collection_update)
 
 
 @app_router.post(
@@ -1463,7 +1447,7 @@ def darwin_core_format_export(
         request.extra_xml,
         current_user,
     ) as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             return sce.run()
 
 
@@ -1491,8 +1475,7 @@ def erase_collection(
     Note: Only manageable collections can be deleted.
     """
     with CollectionsService() as sce:
-        with RightsThrower():
-            return sce.delete(current_user, collection_id)
+        return sce.delete(current_user, collection_id)
 
 
 # ######################## END OF COLLECTION
@@ -1706,8 +1689,7 @@ def create_project(
     🔒 The user has to be *app administrator* or *project creator*.
     """
     with ProjectsService() as sce:
-        with RightsThrower():
-            ret = sce.create(current_user, params)
+        ret = sce.create(current_user, params)
     if isinstance(ret, str):
         raise HTTPException(status_code=404, detail=ret)
     with DBSyncService(Project, Project.projid, ret) as ssce:
@@ -1737,8 +1719,7 @@ def project_subset(
             ProjectFiltersDict, dict(cast(List, params.filters))
         )  # TODO: Fix client-side, it was pydantic v1 tolerance
     with SubsetServiceOnProject(project_id, params) as sce:
-        with RightsThrower():
-            ret = sce.run(current_user)
+        ret = sce.run(current_user)
     return ret
 
 
@@ -1768,8 +1749,7 @@ def project_query(
     """
     with ProjectsService() as sce:
         for_managing = bool(for_managing)
-        with RightsThrower():
-            ret = sce.query(current_user, project_id, for_managing, for_update=False)
+        ret = sce.query(current_user, project_id, for_managing, for_update=False)
         return ProjectModel.model_validate(ret)
 
 
@@ -1790,8 +1770,7 @@ def project_collections(
     **Returns project collections list of id, title
     """
     with ProjectsService() as sce:
-        with RightsThrower():
-            ret = sce.in_collections(current_user, project_id)
+        ret = sce.in_collections(current_user, project_id)
         return ret
 
 
@@ -1867,13 +1846,12 @@ def _project_set_get_stats(
             taxa_ids_call = taxa_ids
         else:
             taxa_ids_call = _split_num_list(taxa_ids)
-        with RightsThrower():
-            ret = sce.read_stats(
-                current_user,
-                num_prj_ids,
-                taxa_ids_call,
-                filters.base() if filters is not None else None,
-            )
+        ret = sce.read_stats(
+            current_user,
+            num_prj_ids,
+            taxa_ids_call,
+            filters.base() if filters is not None else None,
+        )
     return MyORJSONResponse(ret)
 
 
@@ -1922,8 +1900,7 @@ def project_set_get_user_stats(
     """
     with ProjectsService() as sce:
         num_ids = _split_num_list(ids)
-        with RightsThrower():
-            ret = sce.read_user_stats(current_user, num_ids)
+        ret = sce.read_user_stats(current_user, num_ids)
         return ret
 
 
@@ -1990,10 +1967,9 @@ def project_set_get_column_stats(
         else:
             classif_ids = []
         name_list = names.split(",")
-        with RightsThrower():
-            ret = sce.read_columns_stats(
-                current_user, num_ids, name_list, limit, classif_ids
-            )
+        ret = sce.read_columns_stats(
+            current_user, num_ids, name_list, limit, classif_ids
+        )
         return ret
 
 
@@ -2056,8 +2032,7 @@ def project_merge(
     TODO: Explain a bit with it might fail (too many free columns, unique orig_ids collision)
     """
     with MergeService(project_id, source_project_id, dry_run) as sce:
-        with RightsThrower():
-            return sce.run(current_user)
+        return sce.run(current_user)
 
 
 @app_router.get(
@@ -2092,8 +2067,7 @@ def project_check(
     This service aims at listing them.
     """
     with ProjectConsistencyChecker(project_id) as sce:
-        with RightsThrower():
-            return sce.run(current_user)
+        return sce.run(current_user)
 
 
 @app_router.get(
@@ -2141,8 +2115,7 @@ def project_stats(
 
     """
     with ProjectStatsFetcher(project_id) as sce:
-        with RightsThrower():
-            return sce.run(current_user)
+        return sce.run(current_user)
 
 
 @app_router.post(
@@ -2166,8 +2139,7 @@ def project_recompute_geography(
     🔒 The user has to be *project manager*.
     """
     with ProjectsService() as sce:
-        with RightsThrower():
-            sce.recompute_geo(current_user, project_id)
+        sce.recompute_geo(current_user, project_id)
 
 
 @app_router.post(
@@ -2191,8 +2163,7 @@ def project_recompute_sunpos(
     🔒 The user has to be *project manager* on the referenced project.
     """
     with ProjectsService() as sce:
-        with RightsThrower():
-            return sce.recompute_sunpos(current_user, project_id)
+        return sce.recompute_sunpos(current_user, project_id)
 
 
 @app_router.post(
@@ -2213,8 +2184,7 @@ def import_file(
     **Validate or do a real import** of an EcoTaxa archive or directory.
     """
     with FileImport(project_id, params) as sce:
-        with RightsThrower():
-            ret = sce.run(current_user)
+        ret = sce.run(current_user)
     return ret
 
 
@@ -2242,8 +2212,7 @@ def simple_import(
     **Import images only**, with same metadata for all.
     """
     with SimpleImport(project_id, params, dry_run) as sce:
-        with RightsThrower():
-            ret = sce.run(current_user)
+        ret = sce.run(current_user)
     return ret
 
 
@@ -2277,8 +2246,7 @@ def erase_project(
     **Returns** the number of  : **deleted objects**, 0, **deleated image rows** and **deleated image files**.
     """
     with ProjectsService() as sce:
-        with RightsThrower():
-            return sce.delete(current_user, project_id, only_objects)
+        return sce.delete(current_user, project_id, only_objects)
 
 
 @app_router.put(
@@ -2302,7 +2270,7 @@ def update_project(
     """
     assert project.title is not None, AssertionError("A valid Title is needed.")
     with ProjectsService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             sce.update(current_user, project_id, project)
 
     with DBSyncService(Project, Project.projid, project_id) as ssce:
@@ -2331,7 +2299,7 @@ def patch_project(
     Note that some fields will **NOT** be updated and simply ignored, e.g. *free_cols*.
     """
     with ProjectsService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             sce.patch(current_user, project_id, project)
 
     with DBSyncService(Project, Project.projid, project_id) as ssce:
@@ -2365,8 +2333,7 @@ def set_project_predict_settings(
     to **project annotators**, as it mirrors the prediction privileges.
     """
     with ProjectsService() as sce:
-        with RightsThrower():
-            sce.update_prediction_settings(current_user, project_id, settings=settings)
+        sce.update_prediction_settings(current_user, project_id, settings=settings)
 
     with DBSyncService(Project, Project.projid, project_id) as ssce:
         ssce.wait()
@@ -2403,8 +2370,7 @@ def object_similarity_search(
     Returns, in given project, the objects matching the filter and similar to the queried one.
     """
     with SimilaritySearchForProject(project_id, object_id, filters.base(), size) as sce:
-        with RightsThrower():
-            sim_search_rsp = sce.similarity_search(current_user)
+        sim_search_rsp = sce.similarity_search(current_user)
 
     return sim_search_rsp
 
@@ -2488,18 +2454,17 @@ def samples_map_points(
     """
     with SamplesService() as sce:
         proj_ids = _split_num_list(req.project_ids)
-        with RightsThrower():
-            points = sce.map_points(
-                current_user,
-                proj_ids,
-                req.north,
-                req.south,
-                req.west,
-                req.east,
-                req.max_samples,
-                req.cell_size,
-                _split_num_list(req.own_project_ids or ""),
-            )
+        points = sce.map_points(
+            current_user,
+            proj_ids,
+            req.north,
+            req.south,
+            req.west,
+            req.east,
+            req.max_samples,
+            req.cell_size,
+            _split_num_list(req.own_project_ids or ""),
+        )
         return [SampleMapPointModel.model_validate(pt) for pt in points]
 
 
@@ -2508,8 +2473,7 @@ def _samples_search(
 ) -> List[SampleModel]:
     with SamplesService() as sce:
         proj_ids = _split_num_list(project_ids)
-        with RightsThrower():
-            ret = sce.search(current_user, proj_ids, id_pattern)
+        ret = sce.search(current_user, proj_ids, id_pattern)
         return [SampleModel.model_validate(sam) for sam in ret]
 
 
@@ -2554,8 +2518,7 @@ def sample_set_get_stats(
     """
     with SamplesService() as sce:
         num_sample_ids = _split_num_list(sample_ids)
-        with RightsThrower():
-            ret = sce.read_taxo_stats(current_user, num_sample_ids)
+        ret = sce.read_taxo_stats(current_user, num_sample_ids)
         return ret
 
 
@@ -2578,10 +2541,9 @@ def update_samples(
     **Returns the number of updated entities.**
     """
     with SamplesService() as sce:
-        with RightsThrower():
-            return sce.update_set(
-                current_user, req.target_ids, ColUpdateList(req.updates)
-            )
+        return sce.update_set(
+            current_user, req.target_ids, ColUpdateList(req.updates)
+        )
 
 
 @app_router.get(
@@ -2601,8 +2563,7 @@ def sample_query(
     Returns **information about the sample** corresponding to the given id.
     """
     with SamplesService() as sce:
-        with RightsThrower():
-            ret = sce.query(current_user, sample_id)
+        ret = sce.query(current_user, sample_id)
         if ret is None:
             raise HTTPException(status_code=404, detail="Sample not found")
         return SampleModel.model_validate(ret)
@@ -2628,8 +2589,7 @@ def acquisitions_search(
     Returns the **list of all acquisitions for a given project**.
     """
     with AcquisitionsService() as sce:
-        with RightsThrower():
-            ret = sce.search(current_user, project_id)
+        ret = sce.search(current_user, project_id)
         return [AcquisitionModel.model_validate(acq) for acq in ret]
 
 
@@ -2650,10 +2610,9 @@ def update_acquisitions(
     **Return the number of updated entities.**
     """
     with AcquisitionsService() as sce:
-        with RightsThrower():
-            return sce.update_set(
-                current_user, req.target_ids, ColUpdateList(req.updates)
-            )
+        return sce.update_set(
+            current_user, req.target_ids, ColUpdateList(req.updates)
+        )
 
 
 @app_router.get(
@@ -2675,8 +2634,7 @@ def acquisition_query(
     Returns **information about the acquisition** corresponding to the given id.
     """
     with AcquisitionsService() as sce:
-        with RightsThrower():
-            ret = sce.query(current_user, acquisition_id)
+        ret = sce.query(current_user, acquisition_id)
         if ret is None:
             raise HTTPException(status_code=404, detail="Acquisition not found")
         return AcquisitionModel.model_validate(ret)
@@ -2713,8 +2671,7 @@ def instrument_query(
             prj_ids_call = None
         else:
             prj_ids_call = _split_num_list(project_ids)
-        with RightsThrower():
-            ret = sce.query(prj_ids_call)
+        ret = sce.query(prj_ids_call)
         return ret
 
 
@@ -2773,10 +2730,9 @@ def update_processes(
     **Returns the number of updated entities.**
     """
     with ProcessesService() as sce:
-        with RightsThrower():
-            return sce.update_set(
-                current_user, req.target_ids, ColUpdateList(req.updates)
-            )
+        return sce.update_set(
+            current_user, req.target_ids, ColUpdateList(req.updates)
+        )
 
 
 @app_router.get(
@@ -2798,8 +2754,7 @@ def process_query(
     Returns **information about the process** corresponding to the given id.
     """
     with ProcessesService() as sce:
-        with RightsThrower():
-            ret = sce.query(current_user, process_id)
+        ret = sce.query(current_user, process_id)
         if ret is None:
             raise HTTPException(status_code=404, detail="Process not found")
         return ProcessModel.model_validate(ret)
@@ -2915,18 +2870,17 @@ When `img.` fields are requested, objects with fewer than `img_order` images are
 
     before = time.time()
     with ObjectManager() as sce:
-        with RightsThrower():
-            rsp = ObjectSetQueryRsp()
-            obj_with_parents, details, total = sce.query(
-                current_user,
-                project_id,
-                filters.base(),
-                return_fields,
-                order_field,
-                window_start,
-                window_size,
-                img_order,
-            )
+        rsp = ObjectSetQueryRsp()
+        obj_with_parents, details, total = sce.query(
+            current_user,
+            project_id,
+            filters.base(),
+            return_fields,
+            order_field,
+            window_start,
+            window_size,
+            img_order,
+        )
     rsp.total_ids = total
     rsp.object_ids = [with_p[0] for with_p in obj_with_parents]
     rsp.acquisition_ids = [with_p[1] for with_p in obj_with_parents]
@@ -2980,14 +2934,13 @@ def get_object_set_summary(
     - Number of Predicted ones
     """
     with ObjectManager() as sce:
-        with RightsThrower():
-            rsp = ObjectSetSummaryRsp()
-            (
-                rsp.total_objects,
-                rsp.validated_objects,
-                rsp.dubious_objects,
-                rsp.predicted_objects,
-            ) = sce.summary(current_user, project_id, filters.base(), only_total)
+        rsp = ObjectSetSummaryRsp()
+        (
+            rsp.total_objects,
+            rsp.validated_objects,
+            rsp.dubious_objects,
+            rsp.predicted_objects,
+        ) = sce.summary(current_user, project_id, filters.base(), only_total)
         return rsp
 
 
@@ -3012,8 +2965,7 @@ def force_object_set_to_predicted(
     Return **NULL upon success.**
     """
     with ObjectManager() as sce:
-        with RightsThrower():
-            return sce.force_to_predicted(current_user, project_id, filters.base())
+        return sce.force_to_predicted(current_user, project_id, filters.base())
 
 
 @app_router.post(
@@ -3046,10 +2998,9 @@ def revert_object_set_to_history(
     **Revert all objects for the given project**, with the filters, to the target.
     """
     with ObjectManager() as sce:
-        with RightsThrower():
-            obj_hist, classif_info = sce.revert_to_history(
-                current_user, project_id, filters.base(), dry_run, target
-            )
+        obj_hist, classif_info = sce.revert_to_history(
+            current_user, project_id, filters.base(), dry_run, target
+        )
         ret = ObjectSetRevertToHistoryRsp(
             last_entries=[
                 HistoricalLastClassificationModel.model_validate(asdict(a_cl))
@@ -3095,7 +3046,7 @@ def reclassify_object_set(
     **Returns the number of affected objects.**
     """
     with ObjectManager() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             nb_impacted = sce.reclassify(
                 current_user, project_id, filters.base(), forced_id, reason
             )
@@ -3122,10 +3073,9 @@ def update_object_set(
 
     """
     with ObjectManager() as sce:
-        with RightsThrower():
-            return sce.update_set(
-                current_user, req.target_ids, ColUpdateList(req.updates)
-            )
+        return sce.update_set(
+            current_user, req.target_ids, ColUpdateList(req.updates)
+        )
 
 
 @app_router.post(
@@ -3151,13 +3101,12 @@ def classify_object_set(
         req.classifications
     ), "Need the same number of objects and classifications"
     with ObjectManager() as sce:
-        with RightsThrower():
-            ret, prj_id, changes = sce.classify_set(
-                current_user,
-                req.target_ids,
-                req.classifications,
-                req.wanted_qualification,
-            )
+        ret, prj_id, changes = sce.classify_set(
+            current_user,
+            req.target_ids,
+            req.classifications,
+            req.wanted_qualification,
+        )
         last_classif_ids = [
             change[2] for change in changes.keys()
         ]  # Recently used are in first
@@ -3218,14 +3167,13 @@ def classify_auto_mult_object_set(
         for score in scores
     ), "Scores should be floats between 0 and 1"
     with ObjectManager() as sce:
-        with RightsThrower():
-            ret, prj_id, changes = sce.classify_auto_mult_set(
-                current_user,
-                None,
-                req.target_ids,
-                req.classifications,
-                req.scores,
-            )
+        ret, prj_id, changes = sce.classify_auto_mult_set(
+            current_user,
+            None,
+            req.target_ids,
+            req.classifications,
+            req.scores,
+        )
         with DBSyncService(ProjectTaxoStat, ProjectTaxoStat.projid, prj_id) as ssce:
             ssce.wait()
         return ret
@@ -3253,9 +3201,8 @@ def query_object_set_parents(
     **Return object ids, with parent ones and projects** for the objects in given list.
     """
     with ObjectManager() as sce:
-        with RightsThrower():
-            rsp = ObjectSetQueryRsp()
-            obj_with_parents = sce.parents_by_id(current_user, object_ids)
+        rsp = ObjectSetQueryRsp()
+        obj_with_parents = sce.parents_by_id(current_user, object_ids)
     rsp.object_ids = [with_p[0] for with_p in obj_with_parents]
     rsp.acquisition_ids = [with_p[1] for with_p in obj_with_parents]
     rsp.sample_ids = [with_p[2] for with_p in obj_with_parents]
@@ -3284,8 +3231,7 @@ def export_object_set(
     🔒 Current user needs *at least Read* right on the requested project.
     """
     with ProjectExport(request, filters.base()) as sce:
-        with RightsThrower():
-            rsp = sce.run(current_user)
+        rsp = sce.run(current_user)
     return rsp
 
 
@@ -3309,8 +3255,7 @@ def export_object_set_general(
     🔒 Current user needs *at least Read* right on the requested project.
     """
     with GeneralProjectExport(request, filters.base()) as sce:
-        with RightsThrower():
-            rsp = sce.run(current_user)
+        rsp = sce.run(current_user)
     return rsp
 
 
@@ -3332,8 +3277,7 @@ def export_object_set_summary(
     🔒 Current user needs *at least Read* right on the requested project.
     """
     with SummaryProjectExport(request, filters.base()) as sce:
-        with RightsThrower():
-            rsp = sce.run(current_user)
+        rsp = sce.run(current_user)
     return rsp
 
 
@@ -3356,8 +3300,7 @@ def export_object_set_backup(
     🔒 Current user needs *at least Read* right on the requested project.
     """
     with BackupProjectExport(request, filters.base()) as sce:
-        with RightsThrower():
-            rsp = sce.run(current_user)
+        rsp = sce.run(current_user)
     return rsp
 
 
@@ -3377,8 +3320,7 @@ def predict_object_set(
     **Start a prediction** AKA automatic classification for the given object set and options.
     """
     with PredictForProject(request, filters.base()) as sce:
-        with RightsThrower():
-            rsp = sce.run(current_user)
+        rsp = sce.run(current_user)
     return rsp
 
 
@@ -3402,8 +3344,7 @@ def query_object_set_predictions(
     ** Return last prediction information for a set of objects, by their IDs.
     """
     with ObjectManager() as sce:
-        with RightsThrower():
-            rsp = sce.get_prediction_infos(current_user, object_ids)
+        rsp = sce.get_prediction_infos(current_user, object_ids)
     return rsp
 
 
@@ -3431,8 +3372,7 @@ def erase_object_set(
     🔒 Current user needs *Manage* right on all projects of specified objects.
     """
     with ObjectManager() as sce:
-        with RightsThrower():
-            return sce.delete(current_user, object_ids)
+        return sce.delete(current_user, object_ids)
 
 
 @app_router.get(
@@ -3454,8 +3394,7 @@ def object_query(
     🔒 Anonymous reader can do if the project has the right rights :)
     """
     with ObjectService() as sce:
-        with RightsThrower():
-            ret = sce.query(current_user, object_id)
+        ret = sce.query(current_user, object_id)
         if ret is None:
             raise HTTPException(status_code=404, detail="Object not found")
         return ObjectModel.model_validate(ret)
@@ -3510,8 +3449,7 @@ def object_query_history(
     Returns **information about the object's history** corresponding to the given id.
     """
     with ObjectService() as sce:
-        with RightsThrower():
-            ret = sce.query_history(current_user, object_id)
+        ret = sce.query_history(current_user, object_id)
         if ret is None:
             raise HTTPException(status_code=404, detail="Object not found")
         return ret
@@ -3611,8 +3549,7 @@ def reclassif_stats(
     """
     with TaxonomyService() as sce:
         num_taxa_ids = _split_num_list(taxa_ids)
-        with RightsThrower():
-            ret = sce.most_used_non_advised(current_user, num_taxa_ids)
+        ret = sce.most_used_non_advised(current_user, num_taxa_ids)
         return ret
 
 
@@ -3634,8 +3571,7 @@ def reclassif_project_stats(
     Dig into reclassification logs and **return the associations (source → target) for previous reclassifications.**
     """
     with TaxonomyService() as sce:
-        with RightsThrower():
-            ret = sce.reclassification_history(current_user, project_id)
+        ret = sce.reclassification_history(current_user, project_id)
     return ret
 
 
@@ -3978,8 +3914,7 @@ def add_worms_taxon(
     Add worms taxon by its aphia_id
     """
     with CentralTaxonomyService() as sce:
-        with RightsThrower():
-            return sce.add_worms_taxon(taxon.aphia_id, _current_user)
+        return sce.add_worms_taxon(taxon.aphia_id, _current_user)
 
 
 @app_router.put(
@@ -3998,7 +3933,7 @@ def update_taxonomy_recast(
      Note: The recast is updated only if manageable.
     """
     with TaxonomyService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             sce.update_taxonomy_recast(current_user, recast)
 
 
@@ -4033,13 +3968,12 @@ def get_taxonomy_recast(
      Note: The data is returned only if manageable.
     """
     with TaxonomyService() as sce:
-        with RightsThrower():
-            ret = sce.get_taxonomy_recast(
-                current_user_id=current_user,
-                target_id=target_id,
-                operation=operation,
-                is_collection=is_collection,
-            )
+        ret = sce.get_taxonomy_recast(
+            current_user_id=current_user,
+            target_id=target_id,
+            operation=operation,
+            is_collection=is_collection,
+        )
     return ret
 
 
@@ -4073,12 +4007,11 @@ def search_taxonomy_recast(
     """
     ids = _split_num_list(project_ids) if project_ids else None
     with TaxonomyService() as sce:
-        with RightsThrower():
-            ret = sce.search_taxonomy_recast(
-                current_user_id=current_user,
-                project_ids=ids,
-                operation=operation,
-            )
+        ret = sce.search_taxonomy_recast(
+            current_user_id=current_user,
+            project_ids=ids,
+            operation=operation,
+        )
     return ret
 
 
@@ -4133,8 +4066,7 @@ def digest_project_images(
     """
     max_digests = 1000 if max_digests is None else max_digests
     with ImageManagerService() as sce:
-        with RightsThrower():
-            ret: str = sce.do_digests(current_user, project_id, max_digests)
+        ret: str = sce.do_digests(current_user, project_id, max_digests)
     return ret
 
 
@@ -4158,10 +4090,9 @@ def cleanup_images_1(
     """
     max_deletes = 10000 if max_deletes is None else max_deletes
     with ImageManagerService() as sce:
-        with RightsThrower():
-            ret: str = sce.do_cleanup_dup_same_obj(
-                current_user, prj_id=project_id, max_deletes=max_deletes
-            )
+        ret: str = sce.do_cleanup_dup_same_obj(
+            current_user, prj_id=project_id, max_deletes=max_deletes
+        )
     return ret
 
 
@@ -4178,8 +4109,7 @@ def nightly_maintenance(current_user: int = Depends(get_current_user)) -> int:
     Do nightly cleanups and calculations.
     """
     with NightlyJobService() as sce:
-        with RightsThrower():
-            ret: int = sce.run(current_user)
+        ret: int = sce.run(current_user)
     return ret
 
 
@@ -4197,8 +4127,7 @@ def files_cleanup(
 ) -> int:
     """Clean up old user files and temporary uploads."""
     with FilesCleanupService() as sce:
-        with RightsThrower():
-            ret: int = sce.run(current_user, older_than)
+        ret: int = sce.run(current_user, older_than)
     return ret
 
 
@@ -4241,8 +4170,7 @@ def direct_db_query(
     🔒 Admin only.
     """
     with DatabaseService() as sce:
-        with RightsThrower():
-            hdr, data = sce.execute_query(current_user, q)
+        hdr, data = sce.execute_query(current_user, q)
     ret = {"header": hdr, "data": data}
     return MyORJSONResponse(ret)
 
@@ -4267,8 +4195,7 @@ def technical_export(
     🔒 Current user needs *Manage* right on the requested project (or Admin).
     """
     with Technical(project_id=project_id) as sce:
-        with RightsThrower():
-            rsp = sce.run(current_user)
+        rsp = sce.run(current_user)
     return rsp.job_id
 
 
@@ -4303,8 +4230,7 @@ def technical_import(
     with TechnicalImportService(
         archive_name=archive_name, target_project_id=target_project_id
     ) as sce:
-        with RightsThrower():
-            job_id = sce.run(current_user)
+        job_id = sce.run(current_user)
     return job_id
 
 
@@ -4344,8 +4270,7 @@ def list_jobs(
     Optional filters on type and status can be provided.
     """
     with JobCRUDService() as sce:
-        with RightsThrower():
-            ret: List[JobBO] = sce.list(current_user, for_admin, job_type, job_status)
+        ret: List[JobBO] = sce.list(current_user, for_admin, job_type, job_status)
         return [JobModel.model_validate(j) for j in ret]
 
 
@@ -4373,8 +4298,7 @@ def count_unfinished_prediction_jobs(
     Any authenticated user is allowed, regardless of their rights on the project.
     """
     with JobCRUDService() as sce:
-        with RightsThrower():
-            return sce.unfinished_predictions_count(current_user, project_id)
+        return sce.unfinished_predictions_count(current_user, project_id)
 
 
 @app_router.get(
@@ -4396,8 +4320,7 @@ def get_job(
     Returns **information about the job** corresponding to the given id.
     """
     with JobCRUDService() as sce:
-        with RightsThrower():
-            ret: JobBO = sce.query(current_user, job_id)
+        ret: JobBO = sce.query(current_user, job_id)
         return JobModel.model_validate(ret)
 
 
@@ -4430,8 +4353,7 @@ def reply_job_question(
     If the data is incorrect from consistency point of view, the job will return in Asking state.
     """
     with JobCRUDService() as sce:
-        with RightsThrower():
-            sce.reply(current_user, job_id, reply)
+        sce.reply(current_user, job_id, reply)
 
 
 @app_router.get(
@@ -4457,8 +4379,7 @@ def restart_job(
     🔒 The job must be in a restartable state, and be accessible to current user.
     """
     with JobCRUDService() as sce:
-        with RightsThrower():
-            sce.restart(current_user, job_id)
+        sce.restart(current_user, job_id)
 
 
 @app_router.get(
@@ -4481,8 +4402,7 @@ def get_job_log_file(
     🔒 The job must be accessible to current user.
     """
     with JobCRUDService() as sce:
-        with RightsThrower():
-            path = sce.get_log_path(current_user, job_id)
+        path = sce.get_log_path(current_user, job_id)
     return FileResponse(str(path))
 
 
@@ -4516,8 +4436,7 @@ def get_job_file(
     🔒 The job must be accessible to current user.
     """
     with JobCRUDService() as sce:
-        with RightsThrower():
-            file_path, file_name, media_type = sce.get_file(current_user, job_id)
+        file_path, file_name, media_type = sce.get_file(current_user, job_id)
     return FileResponse(
         path=file_path,
         filename=file_name,
@@ -4550,8 +4469,7 @@ def erase_job(
     🔒 The job must be accessible to current user.
     """
     with JobCRUDService() as sce:
-        with RightsThrower():
-            sce.delete(current_user, job_id)
+        sce.delete(current_user, job_id)
 
 
 # ######################## END OF JOBS
@@ -4580,8 +4498,7 @@ def list_common_files(
     *e.g. import.*
     """
     with CommonFolderService() as sce:
-        with RightsThrower():
-            file_list = sce.list(path, current_user)
+        file_list = sce.list(path, current_user)
     return file_list
 
 
@@ -4652,8 +4569,7 @@ def list_user_files(
     *e.g. import.*
     """
     with UserFilesFolderService() as sce:
-        with RightsThrower():
-            file_list = sce.list(sub_path, current_user)
+        file_list = sce.list(sub_path, current_user)
     return file_list
 
 
@@ -4695,7 +4611,7 @@ async def put_user_file(  # async due to await file store
     *e.g. import.*
     """
     with UserFilesFolderService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             assert ".." not in str(path), "Forbidden"
             file_name = await sce.store(current_user, file, path)
     return file_name
@@ -4735,7 +4651,7 @@ def move_user_file(
     The returned text will contain a server-side path which is usable for some file-related operations.
     """
     with UserFilesFolderService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             assert ".." not in str(source_path), "Forbidden"
             assert ".." not in str(dest_path), "Forbidden"
             dest_path = sce.move(source_path, dest_path, current_user)
@@ -4762,7 +4678,7 @@ def remove_user_file(
     **Remove a file, or directory in the current user files directory.**
     """
     with UserFilesFolderService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             assert ".." not in str(source_path), "Forbidden"
             sce.remove(source_path, current_user)
     return 1
@@ -4797,7 +4713,7 @@ def create_user_file(
     The returned text will contain a server-side path which is usable for some file-related operations.
     """
     with UserFilesFolderService() as sce:
-        with ValidityThrower(), RightsThrower():
+        with ValidityThrower():
             assert ".." not in str(source_path), "Forbidden"
             new_path = sce.create(source_path, current_user)
     return new_path
@@ -4883,8 +4799,7 @@ def system_error(_current_user: int = Depends(get_current_user)) -> None:
     **Return a 500 internal error**, on purpose so the stack trace is visible and client
     can see what it gives.
     """
-    with RightsThrower():
-        assert False
+    assert False
 
 
 @app_router.get(
@@ -5083,7 +4998,7 @@ def register_exception(app: FastAPI):
             content=content, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
         )
 
-    # BO.AccessControl refusals, once it decides (nothing raises them in shadow mode)
+    # BO.AccessControl refusals (and login failures): 403 / 404
     @app.exception_handler(AccessDenied)
     async def access_denied_handler(request: Request, exc: AccessDenied):
         return JSONResponse(

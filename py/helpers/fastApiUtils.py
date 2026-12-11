@@ -12,7 +12,6 @@ import logging
 import sys
 import time
 import traceback
-from contextlib import AbstractContextManager
 from os.path import dirname
 from typing import Any, Optional, Dict, List, Type, Union, Tuple
 
@@ -320,37 +319,6 @@ async def get_current_user(request: Request, token: str = Depends(mixed_scheme))
     user_id = _get_current_user(token, getattr(request.state, "auth_source", None))
     request.state.current_user_id = user_id
     return user_id
-
-
-def _forbidden_exception():
-    return HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN, detail="You can't do this."
-    )
-
-
-def _not_found_exception():
-    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
-
-
-class RightsThrower(AbstractContextManager):
-    """
-    Transform any AssertionError, during exit block of "with" syntax, into an HTTP error.
-    """
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        if exc_type:
-            # An exception was thrown
-            if exc_type == AssertionError:
-                if exc_val.args:
-                    if exc_val.args[0] == "Not authorized":
-                        raise _forbidden_exception()
-                    elif exc_val.args[0] == "Not found":
-                        raise _not_found_exception()
-            # Re-raise
-            return False
 
 
 class ValidityThrower(object):

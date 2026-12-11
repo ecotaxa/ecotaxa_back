@@ -12,8 +12,7 @@ from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
 from API_models.crud import CreateCollectionReq, CollectionAggregatedRsp
 from BO.Collection import CollectionBO, CollectionIDT
 from BO.Project import CollectionProjectBOSet
-from BO.AccessControl import Action, Resource, Subject
-from BO.Rights import NOT_FOUND
+from BO.AccessControl import Action, Resource, ResourceNotFound, Subject
 from DB.Collection import Collection
 from DB.Project import ProjectIDListT
 from DB.User import UserIDT
@@ -156,19 +155,22 @@ class CollectionsService(Service):
         # Return a unique collection from its title
         qry = self.ro_session.query(Collection).filter(Collection.title == title)
         ret = [CollectionBO(a_rec).enrich() for a_rec in qry]
-        assert len(ret) == 1, NOT_FOUND
+        if len(ret) != 1:
+            raise ResourceNotFound()
         return ret[0]
 
     def query_by_short_title(self, title: str) -> CollectionBO:
         # Return a unique collection from its title, short one
         qry = self.ro_session.query(Collection).filter(Collection.short_title == title)
         ret = [CollectionBO(a_rec).enrich() for a_rec in qry]
-        assert len(ret) == 1, NOT_FOUND
+        if len(ret) != 1:
+            raise ResourceNotFound()
         return ret[0]
 
     def delete(self, current_user_id: UserIDT, coll_id: CollectionIDT) -> int:
         collection = self.query(current_user_id, coll_id, Action.ADMINISTRATE)
-        assert collection is not None, NOT_FOUND
+        if collection is None:
+            raise ResourceNotFound()
         ret = CollectionBO.delete(self.session, coll_id)
         if ret:
             return coll_id

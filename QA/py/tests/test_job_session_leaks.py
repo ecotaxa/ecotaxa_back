@@ -11,7 +11,7 @@ from API_operations.CRUD.Jobs import JobCRUDService
 from API_operations.helpers.Service import Service
 from BO.Job import JobBO
 from BO.AccessControl import AccessDenied
-from BO.Rights import NOT_FOUND
+from BO.AccessControl import ResourceNotFound
 from DB.Job import DBJobStateEnum, Job
 from tests.credentials import ADMIN_USER_ID, CREATOR_USER_ID, ORDINARY_USER_USER_ID
 from tests.jobs import clear_all_jobs
@@ -95,7 +95,7 @@ def test_query_for_update_missing_job_does_not_leak(database):
     clear_all_jobs()
 
     with JobCRUDService() as sce:
-        with pytest.raises(AssertionError, match=NOT_FOUND):
+        with pytest.raises(ResourceNotFound):
             sce._query_for_update(ADMIN_USER_ID, 999999999)
         assert not sce.session.dirty
 
