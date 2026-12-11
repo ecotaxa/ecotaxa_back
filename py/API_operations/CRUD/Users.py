@@ -567,7 +567,7 @@ class UserService(Service):
         """
         A users administrator sends again the email verification mail, once the previous one expired.
         """
-        current_user: User = RightsBO.get_user_throw(self.ro_session, current_user_id)
+        current_user: User = self.active_user(current_user_id)
         if not self._current_is_admin(current_user, True):
             raise HTTPException(status_code=403, detail=[NOT_AUTHORIZED])
         self._uservalidation = self._is_validation_active_throw()

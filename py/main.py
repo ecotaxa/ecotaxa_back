@@ -738,6 +738,7 @@ def activate_user(
 @app_router.post(
     "/users/{user_id}/verification_mail",
     operation_id="resend_verification_mail",
+    openapi_extra=access(Rules.USERS_ADMIN),
     tags=["users"],
     responses={200: {"content": {"application/json": {"example": None}}}},
 )
@@ -872,6 +873,7 @@ def search_edmo_organizations(
 @app_router.get(
     "/organizations/ror_search",
     operation_id="search_ror_organizations",
+    openapi_extra=access(Rules.LOGGED_IN_OR_REGISTRANT),
     tags=["organizations"],
     response_model=List[ROROrganizationModel],
 )
@@ -1825,6 +1827,7 @@ def project_set_get_stats(
 @app_router.post(
     "/project_set/taxo_stats",
     operation_id="project_set_get_stats_post",
+    openapi_extra=access(Rules.PROJECT_READ),
     tags=["projects"],
     response_model=List[ProjectTaxoStatsModel],
     response_class=MyORJSONResponse,  # Force the ORJSON encoder
@@ -4349,7 +4352,7 @@ def list_jobs(
 @app_router.get(
     "/jobs/unfinished_predictions",
     operation_id="count_unfinished_prediction_jobs",
-    openapi_extra=access("LOGGED_IN"),
+    openapi_extra=access(Rules.LOGGED_IN),
     tags=["jobs"],
     response_model=int,
 )

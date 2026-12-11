@@ -264,7 +264,7 @@ class OrganizationService(Service):
         Needs a logged user, or the registration token of an unlogged user creating an account.
         """
         if current_user_id is not None:
-            RightsBO.get_user_throw(self.ro_session, current_user_id)
+            self.active_user(current_user_id)
         else:
             self._is_registering_throw(token)
         return RORFetcher.search(name_part)

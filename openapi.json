@@ -925,7 +925,8 @@
               }
             }
           }
-        }
+        },
+        "x-access-rule":"USERS_ADMIN"
       }
     },
     "/users/reset_user_password":{
@@ -1192,7 +1193,8 @@
               }
             }
           }
-        }
+        },
+        "x-access-rule":"LOGGED_IN_OR_REGISTRANT"
       }
     },
     "/organizations":{
@@ -3158,7 +3160,8 @@
               }
             }
           }
-        }
+        },
+        "x-access-rule":"PROJECT_READ"
       }
     },
     "/project_set/user_stats":{
@@ -3929,7 +3932,7 @@
             }
           }
         },
-        "x-access-rule":"PROJECT_ANNOTATE_OPT"
+        "x-access-rule":"PROJECT_READ"
       }
     },
     "/samples/search":{

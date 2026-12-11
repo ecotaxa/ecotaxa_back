@@ -55,7 +55,7 @@ def _user(privileges=(), user_status: int = UserStatus.active.value):
 @pytest.fixture(scope="module")
 def prj_id(fastapi):
     """A PRIVATE project with samples (a collection needs samples)."""
-    ret = do_test_import(fastapi, "Coll access prj %s" % _tag())
+    ret = do_test_import(fastapi, "Acl collection prj %s" % _tag())
     with ProjectsService() as sce:
         sce.session.get(Project, ret).access = PRIVATE
         sce.session.commit()
@@ -66,7 +66,7 @@ def prj_id(fastapi):
 def coll(fastapi, prj_id):
     """A collection of the project, with an associate user and a creator user, and
     users: manager of the project, associate, creator, viewer of the project."""
-    title = "Coll access %s" % _tag()
+    title = "Acl collection %s" % _tag()
     rsp = fastapi.post(
         COLLECTION_CREATE_URL,
         headers=ADMIN_AUTH,

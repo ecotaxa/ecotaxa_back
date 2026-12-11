@@ -60,7 +60,7 @@ class JobCRUDService(Service):
         Return the number of unfinished Prediction jobs targeting the given project.
         """
         # Any authenticated user is allowed, no project-level rights are checked.
-        RightsBO.get_user_throw(self.ro_session, current_user_id)
+        self.active_user(current_user_id)
         return len(
             JobBO.find_jobs(
                 self.ro_session,
