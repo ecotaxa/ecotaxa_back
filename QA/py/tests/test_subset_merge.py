@@ -1623,6 +1623,55 @@ def test_subset_consistency(fastapi, tstlogs):
     check_project(tstlogs, subset_prj_id)
 
 
+def test_subset_predicted_consistency(fastapi, tstlogs):
+    from tests.test_import import import_plain
+    from tests.test_classification import (
+        classify_auto_mult_all,
+        copepod_id,
+        validate_all,
+        OBJECT_SET_REVERT_URL,
+    )
+    from tests.prj_utils import sce_check_consistency
+
+    prj_id = create_project(ADMIN_USER_ID, "Test Subset Predicted")
+    import_plain(fastapi, prj_id)
+    obj_ids = query_all_objects(fastapi, CREATOR_AUTH, prj_id)
+    assert len(obj_ids) > 4
+    # 2 objects stay 'P', 2 objects are 'P' then validated ('V') so they have 'P' in history
+    classify_auto_mult_all(
+        fastapi,
+        obj_ids[:4],
+        [copepod_id],
+        [[0.7354357387559171]] * 4,
+    )
+    validate_all(fastapi, obj_ids[2:4], ADMIN_AUTH)
+    sce_check_consistency("before subset")
+
+    subset_prj_id = create_project(ADMIN_USER_ID, "Subset of Predicted")
+    params = SubsetReq(
+        dest_prj_id=subset_prj_id,
+        filters={},
+        group_type="S",
+        limit_type="P",
+        limit_value=100.0,
+        do_images=True,
+    )
+    with SubsetServiceOnProject(prj_id=prj_id, req=params) as sce:
+        rsp: SubsetRsp = sce.run(ADMIN_USER_ID)
+    job = api_wait_for_stable_job(fastapi, rsp.job_id)
+    check_job_ok(job)
+    check_project(tstlogs, subset_prj_id)
+    sce_check_consistency("after subset")
+
+    # Revert the validated objects in the subset back to their historical 'P' state
+    url = OBJECT_SET_REVERT_URL.format(
+        project_id=subset_prj_id, dry_run=False, tgt_usr=""
+    )
+    rsp = fastapi.post(url, headers=ADMIN_AUTH, json={"statusfilter": "V"})
+    assert rsp.status_code == status.HTTP_200_OK
+    sce_check_consistency("after subset revert")
+
+
 @pytest.mark.parametrize(
     "dest_patch, src_patch, expect_deleted",
     [

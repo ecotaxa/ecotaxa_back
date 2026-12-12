@@ -500,7 +500,9 @@ class ObjectManager(Service):
             )
         else:
             # Do the real thing
-            impact = obj_set.revert_to_history(target, but_not_by)
+            impact = obj_set.revert_to_history(
+                target, but_not_by, user_id=current_user_id
+            )
             classifs = {}
             # Update stats
             ProjectBO.update_taxo_stats(self.session, proj_id)

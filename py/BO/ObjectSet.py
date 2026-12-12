@@ -822,7 +822,10 @@ class EnumeratedObjectSet(MappedTable):
         return ret
 
     def revert_to_history(
-        self, from_user_id: Optional[int], but_not_from_user_id: Optional[int]
+        self,
+        from_user_id: Optional[int],
+        but_not_from_user_id: Optional[int],
+        user_id: Optional[UserIDT] = None,
     ) -> List[HistoricalLastClassif]:
         """
             Update (some of) self's objects so that current classification becomes the last one from hist_user_id,
@@ -861,7 +864,9 @@ class EnumeratedObjectSet(MappedTable):
             ]
         )
         self.session.execute(update(ObjectHeader), updates)
-        PredictionBO(self.session, impacted_objs).resurrect_predictions(histo)
+        PredictionBO(self.session, impacted_objs).resurrect_predictions(
+            histo, user_id=user_id
+        )
         # Ensure the history remains "before present row"
         histo_del_qry: Delete = ObjectsClassifHisto.__table__.delete()
         histo_del_qry = histo_del_qry.where(

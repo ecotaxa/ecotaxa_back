@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional, List, Dict, NamedTuple, Tuple
+from typing import Optional, List, Dict, NamedTuple, Tuple, Set
 
 from sqlalchemy import (
     tuple_,
@@ -255,7 +255,9 @@ class PredictionBO(object):
         self.session.execute(del_qry)
         return self
 
-    def resurrect_predictions(self, histo: List[HistoricalLastClassif]):
+    def resurrect_predictions(
+        self, histo: List[HistoricalLastClassif], user_id: Optional[UserIDT] = None
+    ):
         """
         A set of objects are going to become again predicted from an historical training, effectively inverting
         above historisation.
@@ -271,7 +273,7 @@ class PredictionBO(object):
 
         # Use a chunk size to avoid "too many parameters" SQL error
         CHUNK_SIZE = 4096
-        any_resurrected = False
+        resurrected_obj_ids: Set[ObjectIDT] = set()
 
         for i in range(0, len(pred_histos), CHUNK_SIZE):
             chunk = pred_histos[i : i + CHUNK_SIZE]
@@ -325,8 +327,7 @@ class PredictionBO(object):
             resurrect_qry = resurrect_qry.returning(Prediction.object_id)
             res = self.session.execute(resurrect_qry)
             inserted_rows = res.all()
-            if len(inserted_rows) > 0:
-                any_resurrected = True
+            resurrected_obj_ids.update(row[0] for row in inserted_rows)
 
             # Remove history which is now current
             histo_pred_del_qry: Delete = PredictionHisto.__table__.delete()
@@ -339,19 +340,25 @@ class PredictionBO(object):
                 ).in_(histo_sel)
             )
             self.session.execute(histo_pred_del_qry)
-        # If nothing was resurrected from PredictionHisto across all chunks, rebuild
-        if not any_resurrected:
-            self.reconstruct_predictions(histo)
+        # Rebuild predictions for any objects not resurrected from PredictionHisto
+        missing_histo = [
+            an_histo
+            for an_histo in histo
+            if an_histo.histo_classif_qual == PREDICTED_CLASSIF_QUAL
+            and an_histo.objid not in resurrected_obj_ids
+        ]
+        if missing_histo:
+            self.reconstruct_predictions(missing_histo, user_id=user_id)
 
-    def reconstruct_predictions(self, histo: List[HistoricalLastClassif]):
+    def reconstruct_predictions(
+        self, histo: List[HistoricalLastClassif], user_id: Optional[UserIDT] = None
+    ):
         # Rebuild one prediction per object using the training that matches the date
         # We only do this for objects that have PREDICTED_CLASSIF_QUAL
         preds_to_rebuild = []
         new_training_bo = None
         for an_histo in histo:
             if an_histo.histo_classif_qual != PREDICTED_CLASSIF_QUAL:
-                continue
-            if an_histo.histo_classif_who is None:
                 continue
             # Find matching training
             matching_training = (
@@ -369,9 +376,14 @@ class PredictionBO(object):
             if training_id is None:
                 if new_training_bo is None:
                     # Create a single new training for all objects that have no matching training
+                    author = (
+                        an_histo.histo_classif_who
+                        if an_histo.histo_classif_who is not None
+                        else (user_id if user_id is not None else 1)
+                    )
                     new_training_bo = TrainingBO.create_one(
                         self.session,
-                        author=an_histo.histo_classif_who,
+                        author=author,
                         reason="Reconstructed from history",
                         training_start=an_histo.histo_classif_date,
                     )
