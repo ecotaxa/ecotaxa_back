@@ -26,7 +26,11 @@ from helpers.AppConfig import Config
 from helpers.CustomException import BaseAppException, UnprocessableEntityException
 from helpers.DynamicLogs import get_logger
 from helpers.fastApiUtils import get_current_user
-from helpers.httpexception import DETAIL_UNKNOWN_ERROR, DETAIL_EXTRACTION_IN_PROGRESS
+from helpers.httpexception import (
+    DETAIL_UNKNOWN_ERROR,
+    DETAIL_EXTRACTION_IN_PROGRESS,
+    DETAIL_IMPORT_IN_PROGRESS,
+)
 
 TUS_PREFIX = "/user_files/upload"
 
@@ -274,8 +278,32 @@ def destination_directory(
             raise UnprocessableEntityException(DETAIL_EXTRACTION_IN_PROGRESS)
         elif parts:
             dest_dir = dest_dir.joinpath(*parts)
+    # The archive content could land in a folder being imported
+    user_dir._not_importing_throw(str(dest_dir.relative_to(user_dir._root_path)), True)
     user_dir.ensure_exists(dest_dir)
     return dest_dir
+
+
+async def get_pre_create_handler(
+    request: Request,
+) -> Callable[[Dict[str, Any], Dict[str, Any]], None]:
+    """
+    Dependency that returns the check done before any byte is sent: not into a folder being imported.
+    """
+    current_user_id = getattr(request.state, "current_user_id", None)
+
+    def check(metadata: Dict[str, Any], _info: Dict[str, Any]) -> None:
+        client_path = metadata.get("path")
+        if (
+            current_user_id is not None
+            and client_path
+            and UserFilesDirectory(current_user_id).is_importing(
+                os.path.dirname(client_path), around=True
+            )
+        ):
+            raise HTTPException(status_code=422, detail=DETAIL_IMPORT_IN_PROGRESS)
+
+    return check
 
 
 async def get_on_complete_handler(
@@ -372,6 +400,7 @@ def create_big_files_router():
         storage=hybrid_storage,
         max_size=Config().get_max_upload_size(),  # Same as client
         auth=tus_auth,
+        pre_create_dep=get_pre_create_handler,
         upload_complete_dep=get_on_complete_handler,
         tags=["MyFiles"],
     )

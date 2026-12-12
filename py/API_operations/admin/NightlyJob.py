@@ -30,6 +30,7 @@ from DB.helpers import Result
 from DB.helpers import Session
 from DB.helpers.Direct import text
 from FS.TempDirForTasks import TempDirForTasks
+from FS.UserFilesDir import import_locks, unlock_for_import
 from helpers.DynamicLogs import get_logger, LogsSwitcher
 
 logger = get_logger(__name__)
@@ -284,6 +285,14 @@ class NightlyJobService(JobServiceBase):
                 chunk = []
         if chunk:
             logger.info("Done for jobs %s", chunk)
+        # Import locks of jobs gone, e.g. by a crash or a deletion outside the API
+        alive = self.session.scalars(
+            select(Job.id).filter(
+                Job.state.notin_((DBJobStateEnum.Error, DBJobStateEnum.Finished))
+            )
+        ).all()
+        for a_job in import_locks().keys() - set(alive):
+            unlock_for_import(a_job)
         logger.info("Cleanup of old jobs done")
 
     def clean_refresh_tokens(self, start: int) -> None:

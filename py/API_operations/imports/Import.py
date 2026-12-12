@@ -22,10 +22,13 @@ from BO.User import UserBO
 from BO.helpers.ImportHelpers import ImportHow, ImportDiagnostic, ImportWhere
 from BO.helpers.TSVHelpers import none_to_empty
 from DB.Image import Image
+from DB.Job import DBJobStateEnum
 from DB.User import User, UserIDT
 from DB.helpers import Session
 from DB.helpers.DBWriter import DBWriter
+from FS.UserFilesDir import UserFilesDirectory, lock_for_import, unlock_for_import
 from helpers.DynamicLogs import get_logger, LogsSwitcher
+from helpers.httpexception import DETAIL_IMPORT_IN_PROGRESS
 from helpers.Timer import CodeTimer
 
 logger = get_logger(__name__)
@@ -43,6 +46,8 @@ class FileImport(ImportServiceBase):
 
     STATE_KEYS = ["found_users", "taxo_found", "col_mapping", "nb_rows", "source_path"]
     STATE_KEYS_REPLY = ["found_users", "taxo_found"]
+    # Not in STATE_KEYS: absent from jobs saved before it
+    VALIDATED_KEY = "validated_files"
 
     # Job state key holding the original location of a lone input file which was
     # moved aside into a temporary directory for the duration of the import.
@@ -92,9 +97,13 @@ class FileImport(ImportServiceBase):
                 else:
                     raise Exception("Not know progress:'%s'" % job.progress_msg)
             except Exception:
+                unlock_for_import(self.job_id)
                 # The job failed: put back a lone input file that was moved aside.
                 self._restore_relocated_file()
                 raise
+            # Waiting for an answer, the source must stay as validated
+            if self._get_job().state != DBJobStateEnum.Asking:
+                unlock_for_import(self.job_id)
 
     def do_complete_and_continue(self) -> None:
         """
@@ -129,12 +138,19 @@ class FileImport(ImportServiceBase):
         # Unzip or point to source directory
         job_user_id: UserIDT = self._get_owner_id()
         source_dir_or_zip = self.unzip_if_needed(job_user_id)
+        if self.from_myfiles is not None:
+            # No change from My Files in the source until the end of the job
+            if UserFilesDirectory(job_user_id).is_importing(
+                self.req.source_path, True, but_job=self.job_id
+            ):
+                raise Exception(DETAIL_IMPORT_IN_PROGRESS)
+            lock_for_import(self.job_id, Path(source_dir_or_zip))
         # The import machinery only processes directories: when a lone file is
         # imported, move it into a dedicated temporary directory and use that.
         source_dir_or_zip = self._relocate_if_lone_file(source_dir_or_zip)
         # Validate files
         logger.info("Analyze TSV Files")
-        how, diag, nb_rows = self._collect_existing_and_validate(
+        how, diag, nb_rows, validated = self._collect_existing_and_validate(
             source_dir_or_zip, loaded_files, job_user_id
         )
         if len(diag.errors) > 0:
@@ -145,12 +161,13 @@ class FileImport(ImportServiceBase):
         self.resolve_references(how.found_users, how.found_taxa)
         # Save all computations so far
         self._save_vars_to_state(
-            self.STATE_KEYS,
+            self.STATE_KEYS + [self.VALIDATED_KEY],
             how.found_users,
             how.found_taxa,
             how.custom_mapping.as_dict(),
             nb_rows,
             source_dir_or_zip,
+            validated,
         )
         # If anything is missing then we need input from user
         missing_users, missing_taxa = self.validate_references(
@@ -169,7 +186,7 @@ class FileImport(ImportServiceBase):
 
     def _collect_existing_and_validate(
         self, source_dir_or_zip: str, loaded_files: List[str], job_owner: UserIDT
-    ) -> Tuple[ImportHow, ImportDiagnostic, int]:
+    ) -> Tuple[ImportHow, ImportDiagnostic, int, List[str]]:
         """
         Prepare the import by checking what's inside the project and scanning files to input.
         """
@@ -207,7 +224,7 @@ class FileImport(ImportServiceBase):
         nb_rows = source_bundle.validate_import(
             import_how, import_diag, self.session, self.report_validation_progress
         )
-        return import_how, import_diag, nb_rows
+        return import_how, import_diag, nb_rows, source_bundle.names()
 
     def resolve_references(
         self,
@@ -382,10 +399,22 @@ class FileImport(ImportServiceBase):
         col_mapping.write_to_project(self.prj)
         self.session.commit()
 
+        # The source may have changed since validation, which can be long ago
+        self._extraction_inside_raise(job_user_id)
         # TODO: Duplicated code
         source_bundle = InBundle(
             source_path, "[base]", Path(self.temp_for_jobs.data_dir_for(self.job_id))
         )
+        validated = self.saved_state.get(self.VALIDATED_KEY)
+        if validated is not None:
+            added, missing = source_bundle.keep_only(set(validated))
+            if added:
+                logger.warning("Not validated, skipped: %s", added)
+            if missing:
+                raise Exception(
+                    "Source folder changed since validation, missing: %s"
+                    % ", ".join(missing)
+                )
         # Configure the import to come, destination
         db_writer = DBWriter(self.session, self.prj_id)
         import_where = ImportWhere(
@@ -438,7 +467,8 @@ class FileImport(ImportServiceBase):
 
         msg = "Total of %d rows loaded" % row_count
         logger.info(msg)
-        # delete if imported from myfiles
+        # delete if imported from myfiles, the lock would prevent it
+        unlock_for_import(self.job_id)
         self.remove_source_path()
         # A lone input file was moved into a temp dir for the import: drop it.
         self._discard_relocated_file()

@@ -17,7 +17,10 @@ from FS.Unpack import PROGRESS_PREFIX, FilteredZipFile
 from FS.UserFilesDir import UserFilesDirectory
 from FS.Vault import Vault
 from helpers.DynamicLogs import get_logger
-from helpers.httpexception import DETAIL_EXTRACTION_IN_PROGRESS
+from helpers.httpexception import (
+    DETAIL_EXTRACTION_IN_PROGRESS,
+    DETAIL_IMPORT_IN_PROGRESS,
+)
 
 logger = get_logger(__name__)
 
@@ -61,14 +64,25 @@ class ImportServiceBase(JobServiceOnProjectBase, ABC):
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=DETAIL_EXTRACTION_IN_PROGRESS,
             )
+        # Nor from a folder another import reads
+        if UserFilesDirectory(owner_id).is_importing(self.req.source_path, True):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=DETAIL_IMPORT_IN_PROGRESS,
+            )
+
+    def _extraction_inside_raise(self, owner_id: UserIDT) -> None:
+        """
+        In the job, an extraction may have started since the request.
+        """
+        if UserFilesDirectory(owner_id).has_extraction_in_progress(self.req.source_path):
+            raise Exception(DETAIL_EXTRACTION_IN_PROGRESS)
 
     def unzip_if_needed(self, owner_id: UserIDT) -> str:
         """
         If a .zip was sent, unzip it. Otherwise, it is assumed that we point to an import directory.
         """
-        # Again in the job, an extraction may have started since the request
-        if UserFilesDirectory(owner_id).has_extraction_in_progress(self.req.source_path):
-            raise Exception(DETAIL_EXTRACTION_IN_PROGRESS)
+        self._extraction_inside_raise(owner_id)
         source_dir_or_zip = self.req.source_path
         my_files_source_dir = UserFilesDirectory(owner_id)._root_path.joinpath(
             source_dir_or_zip.lstrip(os.path.sep)

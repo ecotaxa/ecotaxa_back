@@ -15,6 +15,7 @@ from BO.Rights import RightsBO, NOT_FOUND, NOT_AUTHORIZED
 from DB.Job import JobIDT, DBJobStateEnum, Job
 from DB.User import Role, User, UserIDT
 from FS.TempDirForTasks import TempDirForTasks
+from FS.UserFilesDir import unlock_for_import
 from ..Prediction import PredictForProject
 from ..helpers.JobService import JobServiceBase
 from ..helpers.Service import Service
@@ -190,6 +191,8 @@ class JobCRUDService(Service):
         if do_kill:
             # Actually kill the background process, using the PID in log file.
             self.kill_process(current_user_id, job_id)
+        # An import's source folder is free again
+        unlock_for_import(job_id)
 
     def kill_process(self, current_user_id: UserIDT, job_id: JobIDT) -> None:
         """
