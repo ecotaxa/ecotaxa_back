@@ -102,3 +102,96 @@ def test_manage_run_nightly_job_failure(database, monkeypatch):
     result = runner.invoke(app, ["run-nightly", "-u", str(ADMIN_USER_ID)])
     assert result.exit_code == 1
     assert "failed: Simulated failure" in result.output
+
+
+def test_manage_db_build_includes_projects_variables(database):
+    from sqlalchemy import inspect
+    from DB.Project import Project
+
+    _ = get_app()
+    assert "projects_variables" in Project.metadata.tables
+    with Service() as sce:
+        assert inspect(sce.session.get_bind()).has_table("projects_variables")
+
+
+def test_project_variables_relationship(database):
+    from DB.Instrument import Instrument
+    from DB.Project import Project
+    from DB.ProjectVariables import ProjectVariables
+
+    with Service() as sce:
+        instrument_id = sce.session.scalar(select(Instrument.instrument_id))
+        assert instrument_id is not None
+        prj = Project(title="tmp_vars_rel_test", instrument_id=instrument_id)
+        pv = ProjectVariables(subsample_coef="1/2")
+        prj.variables = pv
+        sce.session.add(prj)
+        sce.session.flush()
+
+        assert prj.variables is pv
+        assert pv.project is prj
+        assert pv.project_id == prj.projid
+
+        sce.session.delete(prj)
+        sce.session.flush()
+        sce.session.rollback()
+
+
+def test_manage_db_build_includes_taxo_recast_and_migrated_ids(database):
+    from sqlalchemy import inspect
+    from DB.Project import Project
+
+    _ = get_app()
+    expected_tables = (
+        "taxo_recast",
+        "objid_old_2_new",
+        "samid_old_2_new",
+        "acqid_old_2_new",
+    )
+    for table_name in expected_tables:
+        assert table_name in Project.metadata.tables
+    with Service() as sce:
+        inspector = inspect(sce.session.get_bind())
+        for table_name in expected_tables:
+            assert inspector.has_table(table_name)
+
+
+def test_taxo_recast_relationships(database):
+    from DB.Collection import Collection
+    from DB.Instrument import Instrument
+    from DB.Project import Project
+    from DB.TaxoRecast import TaxoRecast, RecastOperation
+
+    with Service() as sce:
+        instrument_id = sce.session.scalar(select(Instrument.instrument_id))
+        assert instrument_id is not None
+        prj = Project(title="tmp_recast_rel_test", instrument_id=instrument_id)
+        col = Collection(
+            title="tmp_recast_col_test",
+            external_id="tmp_ext_id",
+            external_id_system="tmp_sys",
+        )
+        sce.session.add_all([prj, col])
+        sce.session.flush()
+
+        recast_prj = TaxoRecast(
+            project=prj,
+            operation=RecastOperation.project_export.value,
+            transforms={},
+            documentation={},
+        )
+        recast_col = TaxoRecast(
+            collection=col,
+            operation=RecastOperation.collection_export.value,
+            transforms={},
+            documentation={},
+        )
+        sce.session.add_all([recast_prj, recast_col])
+        sce.session.flush()
+
+        assert recast_prj.project is prj
+        assert recast_prj.project_id == prj.projid
+        assert recast_col.collection is col
+        assert recast_col.collection_id == col.id
+
+        sce.session.rollback()

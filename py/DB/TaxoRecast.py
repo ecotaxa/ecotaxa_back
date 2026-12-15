@@ -3,7 +3,7 @@
 # Copyright (C) 2015-2023  Picheral, Colin, Irisson (UPMC-CNRS)
 #
 from enum import Enum
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from sqlalchemy import Identity
 from sqlalchemy.orm import mapped_column
@@ -11,6 +11,10 @@ from sqlalchemy.orm import mapped_column
 from DB.helpers.ORM import Model, Mapped
 from .helpers.DDL import ForeignKey
 from .helpers.Postgres import VARCHAR, INTEGER, JSONB
+
+if TYPE_CHECKING:
+    from .Collection import Collection
+    from .Project import Project
 
 
 class RecastOperation(str, Enum):
@@ -54,6 +58,11 @@ class TaxoRecast(Model):
     transforms: Mapped[Any] = mapped_column(JSONB)
     # Some doc per transform, JSON object with {from:doc}, from being str(ID) and doc being string
     documentation: Mapped[Any] = mapped_column(JSONB)
+
+    if TYPE_CHECKING:
+        # The relationship(s) are created in Relations.py but the typing here helps IDE
+        collection: Mapped[Collection | None]
+        project: Mapped[Project | None]
 
     def __str__(self):
         return "{0}/{1}/{2}".format(self.collection_id, self.project_id, self.operation)

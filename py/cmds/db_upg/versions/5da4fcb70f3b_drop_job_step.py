@@ -7,8 +7,8 @@ Create Date: 2026-12-09 17:46:36.340472
 """
 
 # revision identifiers, used by Alembic.
-revision = '5da4fcb70f3b'
-down_revision = '6a457fe960c1'
+revision = "5da4fcb70f3b"
+down_revision = "6a457fe960c1"
 
 import sqlalchemy as sa
 from alembic import op

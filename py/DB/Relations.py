@@ -16,12 +16,17 @@ from .Collection import (
 from .Image import Image
 from .Instrument import Instrument
 from .Job import Job
+
+# noinspection PyUnresolvedReferences
+from .MigratedIDs import ObjidOld2New, SampleIdOld2New, AcquisIdOld2New
 from .Object import ObjectHeader, ObjectsClassifHisto, ObjectFields
 from .Prediction import Prediction
 from .Process import Process
 from .Project import Project
 from .ProjectPrivilege import ProjectPrivilege
+from .ProjectVariables import ProjectVariables
 from .Sample import Sample
+from .TaxoRecast import TaxoRecast
 from .Taxonomy import Taxonomy
 from .Training import Training
 from .User import (
@@ -30,7 +35,6 @@ from .User import (
     Role,
     Organization,
     UserRole,
-    UserRefreshToken,
 )
 from .UserPreferences import UserPreferences
 from .helpers.ORM import relationship
@@ -99,6 +103,16 @@ Project.members = relationship(
 )
 
 Project.instrument = relationship(Instrument, viewonly=True)
+Project.variables = relationship(
+    ProjectVariables,
+    uselist=False,
+    back_populates="project",
+    cascade="all, delete-orphan",
+    passive_deletes=True,
+)
+ProjectVariables.project = relationship(
+    Project, uselist=False, back_populates="variables"
+)
 # Object
 ObjectHeader.fields = relationship(ObjectFields, uselist=False, viewonly=True)
 ObjectFields.object = relationship(ObjectHeader, uselist=False)
@@ -150,3 +164,7 @@ ObjectsClassifHisto.classifier = relationship(User)
 
 # Jobs
 Job.owner = relationship(User)
+
+# TaxoRecast
+TaxoRecast.collection = relationship(Collection, uselist=False)
+TaxoRecast.project = relationship(Project, uselist=False)
