@@ -182,29 +182,34 @@ class SampleMapPoints(object):
                 params["east"] = self.east
         return " AND ".join(conds), params
 
-    def points(self, max_samples: int, cell_size: float) -> List[SampleMapPoint]:
+    def points(
+        self, max_samples: int, cell_size: float, precision: int = 4
+    ) -> List[SampleMapPoint]:
         """
         Every sample if they are at most max_samples, else one point per cell of a lat/lon grid of cell_size
         degrees, aligned on its multiples: at the mean position of its samples, with their number, the lowest
         sample id and their projects. A point of a single sample has its name.
+        Positions are rounded to precision decimals, the cells are never finer than 10^-precision degrees.
         """
         if len(self.prj_ids) == 0:
             return []
         where, params = self._where()
         params["own"] = list(self.own_ids)
+        params["prec"] = precision
         nb = self._session.execute(
             text("SELECT count(*) FROM samples WHERE " + where), params
         ).scalar_one()
         if nb <= max_samples:
             sql = (
-                "SELECT latitude, longitude, 1, sampleid, ARRAY[projid],"
+                "SELECT round(latitude::numeric, :prec)::float8, round(longitude::numeric, :prec)::float8,"
+                "       1, sampleid, ARRAY[projid],"
                 "       (projid = ANY(:own))::int, orig_id"
                 "  FROM samples WHERE " + where + " ORDER BY sampleid"
             )
         else:
-            params["cell"] = cell_size
+            params["cell"] = max(cell_size, 10.0 ** -precision)
             sql = (
-                "SELECT avg(latitude)::float8, avg(longitude)::float8,"
+                "SELECT round(avg(latitude)::numeric, :prec)::float8, round(avg(longitude)::numeric, :prec)::float8,"
                 "       count(*), min(sampleid),"
                 "       array_agg(DISTINCT projid ORDER BY projid),"
                 "       count(*) FILTER (WHERE projid = ANY(:own)),"

@@ -69,7 +69,7 @@ def test_map_points_every_sample_or_grouped(fastapi):
     names = _sample_names(located)
     assert all(names.values())
     # Few samples: every one, without the one with no coordinates
-    rsp = _points(fastapi, prjs)
+    rsp = _points(fastapi, prjs, max_samples=2000)
     assert rsp.status_code == status.HTTP_200_OK
     pts = rsp.json()
     assert sorted(pt["sample_id"] for pt in pts) == sorted(located)
@@ -96,8 +96,9 @@ def test_map_points_every_sample_or_grouped(fastapi):
     # a group has no name, a cell with a single sample has its one
     assert nice["orig_id"] is None
     assert nice["project_ids"] == sorted([prj1, prj2])
-    assert abs(nice["lat"] - (43.12 + 43.14 + 43.11) / 3) < 1e-9
-    assert abs(nice["lon"] - (7.31 + 7.34 + 7.29) / 3) < 1e-9
+    # rounded to 4 decimals
+    assert nice["lat"] == round((43.12 + 43.14 + 43.11) / 3, 4)
+    assert nice["lon"] == round((7.31 + 7.34 + 7.29) / 3, 4)
     assert by_id[far] == {
         "lat": -10.0,
         "lon": 170.0,
@@ -118,6 +119,28 @@ def test_map_points_every_sample_or_grouped(fastapi):
     # Small cells: the close samples are apart
     rsp = _points(fastapi, prjs, max_samples=0, cell_size=0.01)
     assert len(rsp.json()) == len(located)
+    # By default, grouped beyond 2 samples
+    rsp = _points(fastapi, prjs)
+    assert sorted(pt["nb_samples"] for pt in rsp.json()) == [1, 1, 3]
+
+
+def test_map_points_precision(fastapi):
+    prjs = [do_test_import(fastapi, "Map points precision")]
+    # 2 samples 0.00004 degree apart
+    _place_samples(prjs[0], [(43.123456, 7.654321), (43.123496, 7.654361)])
+    # Every sample: positions rounded to 4 decimals by default, to the asked number else
+    rsp = _points(fastapi, prjs, max_samples=2000)
+    assert sorted((pt["lat"], pt["lon"]) for pt in rsp.json()) == [
+        (43.1235, 7.6543),
+        (43.1235, 7.6544),
+    ]
+    rsp = _points(fastapi, prjs, max_samples=2000, precision=2)
+    assert [(pt["lat"], pt["lon"]) for pt in rsp.json()] == [(43.12, 7.65)] * 2
+    # Grouped: cells not finer than 10^-4 degree, the 2 samples share one
+    rsp = _points(fastapi, prjs, max_samples=0, cell_size=0.00001)
+    pts = rsp.json()
+    assert [pt["nb_samples"] for pt in pts] == [2]
+    assert (pts[0]["lat"], pts[0]["lon"]) == (43.1235, 7.6543)
 
 
 def test_map_points_own_samples_counted_apart(fastapi):
@@ -126,7 +149,7 @@ def test_map_points_own_samples_counted_apart(fastapi):
     nice1, nice2, nice3, pacific, far = located
     own = {"own_project_ids": "%d,%d" % (prj1, prj3)}
     # Every sample: 1 if of an own project
-    rsp = _points(fastapi, prjs, **own)
+    rsp = _points(fastapi, prjs, max_samples=2000, **own)
     assert rsp.status_code == status.HTTP_200_OK
     by_id = {pt["sample_id"]: pt["nb_own"] for pt in rsp.json()}
     assert by_id == {nice1: 1, nice2: 1, nice3: 0, pacific: 0, far: 1}
@@ -146,7 +169,7 @@ def test_map_points_box(fastapi):
     nice1, nice2, nice3, pacific, far = located
 
     def ids(**box):
-        rsp = _points(fastapi, prjs, **box)
+        rsp = _points(fastapi, prjs, max_samples=2000, **box)
         assert rsp.status_code == status.HTTP_200_OK
         return sorted(pt["sample_id"] for pt in rsp.json())
 
@@ -181,6 +204,13 @@ def test_map_points_rights_and_params(fastapi):
     # No project, nothing
     assert _points(fastapi, [], USER_AUTH).json() == []
     # Bounded parameters
-    for bad in ({"cell_size": 0}, {"cell_size": -1}, {"cell_size": 181}, {"max_samples": -1}):
+    for bad in (
+        {"cell_size": 0},
+        {"cell_size": -1},
+        {"cell_size": 181},
+        {"max_samples": -1},
+        {"precision": -1},
+        {"precision": 5},
+    ):
         rsp = _points(fastapi, [public], USER_AUTH, **bad)
         assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, bad

@@ -3987,7 +3987,7 @@
           "samples"
         ],
         "summary":"Samples Map Points",
-        "description":"**Located samples of projects, for a map.**\n\nSamples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,\nevery sample is returned with `nb_samples` 1. Beyond, they are grouped in the cells of a latitude/longitude\ngrid of `cell_size` degrees: one point per cell, at the mean position of its samples, with their number,\nthe lowest sample id and the projects. `nb_own` counts, among them, the samples of `own_project_ids`.",
+        "description":"**Located samples of projects, for a map.**\n\nSamples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,\nevery sample is returned with `nb_samples` 1. Beyond, they are grouped in the cells of a latitude/longitude\ngrid of `cell_size` degrees: one point per cell, at the mean position of its samples, with their number,\nthe lowest sample id and the projects. `nb_own` counts, among them, the samples of `own_project_ids`.\nPositions are rounded to `precision` decimals, and the cells are never finer than 10^-`precision` degrees.",
         "operationId":"samples_map_points",
         "requestBody":{
           "content":{
@@ -12273,7 +12273,7 @@
             "minimum":0.0,
             "title":"Max samples",
             "description":"Up to this number of matching samples, every sample is returned, else they are grouped.",
-            "default":2000
+            "default":2
           },
           "cell_size":{
             "type":"number",
@@ -12282,6 +12282,14 @@
             "title":"Cell size",
             "description":"Size in degrees of the latitude/longitude cells of the grid, when grouped. The cells are aligned on multiples of it.",
             "default":1
+          },
+          "precision":{
+            "type":"integer",
+            "maximum":4.0,
+            "minimum":0.0,
+            "title":"Precision",
+            "description":"Number of decimals of the positions: they are rounded to it, and the grouping cells are never finer than 10^-precision degrees.",
+            "default":4
           }
         },
         "type":"object",

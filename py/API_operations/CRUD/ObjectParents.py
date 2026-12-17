@@ -106,6 +106,7 @@ class SamplesService(Service):
         east: Optional[float],
         max_samples: int,
         cell_size: float,
+        precision: int,
         own_ids: Sequence[int] = (),
     ) -> List[SampleMapPoint]:
         # Same security check as search: many projects, constant number of queries, recent projects unchanged
@@ -116,7 +117,7 @@ class SamplesService(Service):
         points = SampleMapPoints(
             self.ro_session, project_ids, north, south, west, east, own_ids
         )
-        return points.points(max_samples, cell_size)
+        return points.points(max_samples, cell_size, precision)
 
     def read_taxo_stats(
         self, current_user_id: Optional[UserIDT], sample_ids: SampleIDListT

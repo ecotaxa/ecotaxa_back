@@ -835,7 +835,7 @@ class SampleMapPointsReq(BaseModel):
         examples=["55"],
     )
     max_samples: int = Field(
-        default=2000,
+        default=2,
         ge=0,
         le=20000,
         title="Max samples",
@@ -848,6 +848,14 @@ class SampleMapPointsReq(BaseModel):
         title="Cell size",
         description="Size in degrees of the latitude/longitude cells of the grid, when grouped. "
         "The cells are aligned on multiples of it.",
+    )
+    precision: int = Field(
+        default=4,
+        ge=0,
+        le=4,
+        title="Precision",
+        description="Number of decimals of the positions: they are rounded to it, and the grouping cells are "
+        "never finer than 10^-precision degrees.",
     )
 
 
