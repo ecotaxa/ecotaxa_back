@@ -333,7 +333,7 @@ class Config(object):
         return self._get(ConfigKey.SECURITY_PASSWORD_SALT)
 
     def get_access_token_ttl(self) -> int:
-        return int(self._get(ConfigKey.ACCESS_TOKEN_TTL, "3600"))
+        return int(self._get(ConfigKey.ACCESS_TOKEN_TTL, "21600"))
 
     def get_refresh_token_ttl(self) -> int:
         return int(self._get(ConfigKey.REFRESH_TOKEN_TTL, "864000"))

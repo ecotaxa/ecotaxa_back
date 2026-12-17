@@ -55,7 +55,7 @@ def test_token_login(database, client):
         "refresh_expires_in",
     }
     assert pair["token_type"] == "bearer"
-    assert pair["expires_in"] == 3600
+    assert pair["expires_in"] == 21600
     assert pair["refresh_expires_in"] == 2678400
     # Wrong password and inactive account
     rsp = _login(client, password="wrong")
