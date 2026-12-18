@@ -3,6 +3,7 @@
 # Copyright (C) 2025  Picheral, Colin, Irisson (UPMC-CNRS)
 #
 
+from enum import Enum
 from typing import Optional, List, Sequence, Tuple
 
 from fastapi import HTTPException
@@ -71,6 +72,37 @@ def edmo_code_from_directories(directories: Optional[str]) -> Optional[int]:
 def directories_with_edmo(directories: Optional[str], code: int) -> str:
     """Directories with the EDMO reference replaced or added, first, other ones kept"""
     return directories_with(directories, EDMO_PREFIX, str(code))
+
+
+class InstitutionCodeSource(str, Enum):
+    """Where the institution code of an organization comes from, see institution_code"""
+
+    edmo = "EDMO acronym"
+    ror = "ROR acronym"
+    name = "acronym in the name"
+    full_name = "full name"
+
+
+def institution_code(org: Organization) -> Tuple[str, InstitutionCodeSource]:
+    """
+    The Darwin Core institutionCode of an organization: "A name (or acronym) in use by an institution".
+    Its acronym from the directories it is referenced in (EDMO, then ROR), else an acronym at the end of its
+    name, e.g. "... (IMEV)" or "... - IMEV", else its full name. Directories unavailable: as if they had none.
+    """
+    edmo_code = edmo_code_from_directories(org.directories)
+    if edmo_code is not None:
+        acronym = EDMOFetcher.get_acronym(edmo_code)
+        if acronym:
+            return acronym, InstitutionCodeSource.edmo
+    ror_id = code_from_directories(org.directories, ROR_PREFIX)
+    if ror_id is not None:
+        acronym = RORFetcher.get_acronym(ror_id)
+        if acronym:
+            return acronym, InstitutionCodeSource.ror
+    acronym = CollectionBO.acronym_in_name(org.name)
+    if acronym is not None:
+        return acronym, InstitutionCodeSource.name
+    return org.name.strip(), InstitutionCodeSource.full_name
 
 
 class OrganizationService(Service):

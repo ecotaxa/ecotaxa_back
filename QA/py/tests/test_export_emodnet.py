@@ -809,6 +809,27 @@ def test_names():
     assert DarwinCoreExport.capitalize_name("FOo-- 1 BAR") == "Foo-- 1 Bar"
 
 
+
+@pytest.mark.parametrize(
+    "full_name, expected",
+    [
+        ("JEAN DUPONT", ("Jean", "Dupont")),
+        ("  jean   de la fontaine ", ("Jean", "De La Fontaine")),
+        # a single word: the surname, required by EML, no given name
+        ("Dupont", (None, "Dupont")),
+        (" Takuvik ", (None, "Takuvik")),
+        # no name at all
+        ("", (None, "")),
+        ("   ", (None, "")),
+        (None, (None, "")),
+    ],
+)
+def test_split_person_name(full_name, expected):
+    from API_operations.exports.DarwinCore import DarwinCoreExport
+
+    assert DarwinCoreExport.split_person_name(full_name) == expected
+
+
 @pytest.mark.parametrize(
     "net_type,net_mesh,net_surf,expected_val,expected_id",
     [

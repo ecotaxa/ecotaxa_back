@@ -15,6 +15,10 @@ from helpers.DynamicLogs import get_logger
 logger = get_logger(__name__)
 
 
+# EDMO puts the acronym of an organization, when known, in this non-standard SKOS property
+EDMO_ACRONYM = "http://www.w3.org/2004/02/skos/core#altName"
+
+
 class EDMOOrganization(NamedTuple):
     code: int
     name: str
@@ -82,6 +86,24 @@ PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
         )
         found = cls._organizations(cls._query(sparql))
         return found[0] if len(found) > 0 else None
+
+    @classmethod
+    def get_acronym(cls, code: int) -> Optional[str]:
+        """The acronym of the organization with this EDMO code, None if unknown or EDMO unavailable"""
+        sparql = "SELECT ?acronym WHERE { <%s%d> <%s> ?acronym . }" % (
+            cls.REPORT_URL,
+            int(code),
+            EDMO_ACRONYM,
+        )
+        acronyms = []
+        for a_binding in cls._query(sparql):
+            try:
+                acronyms.append(a_binding["acronym"]["value"].strip())
+            except (KeyError, AttributeError, TypeError):
+                continue
+        acronyms = sorted(an_acr for an_acr in acronyms if an_acr != "")
+        # several ones: the shortest, always the same
+        return min(acronyms, key=len) if acronyms else None
 
     @staticmethod
     def _literal(val: str) -> str:

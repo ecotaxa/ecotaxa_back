@@ -83,6 +83,22 @@ class RORFetcher(object):
         return cls._organization(cls._query({}, ror_id))
 
     @classmethod
+    def get_acronym(cls, ror_id: str) -> Optional[str]:
+        """The acronym of the organization with this ROR id, None if unknown or ROR unavailable"""
+        ror_id = ror_id.strip().lower()
+        if not is_ror_id(ror_id):
+            return None
+        acronyms = []
+        for a_name in cls._query({}, ror_id).get("names") or []:
+            try:
+                if "acronym" in (a_name.get("types") or []):
+                    acronyms.append(a_name["value"].strip())
+            except (KeyError, AttributeError, TypeError):
+                continue
+        acronyms = sorted(an_acr for an_acr in acronyms if an_acr != "")
+        return min(acronyms, key=len) if acronyms else None
+
+    @classmethod
     def _names(cls, item: Dict[str, Any]) -> List[str]:
         """The names of the organization, display one first"""
         names: List[str] = []

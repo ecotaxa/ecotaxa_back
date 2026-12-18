@@ -86,11 +86,13 @@ from formats.DarwinCore.models import (
     EMLIdentifier,
     EMLAssociatedPerson,
 )
+from helpers.AppConfig import Config
 from helpers.CustomException import ValidationException
 from helpers.DateTime import now_time
 from helpers.DynamicLogs import get_logger, LogsSwitcher
 from helpers.httpexception import DETAIL_ONE_OR_MORE_PRIVATE, DETAIL_EXPORT_PREVENTED
 from providers.NERC import NERCFetcher
+from ..CRUD.Organizations import InstitutionCodeSource, institution_code
 from ..helpers.JobService import JobServiceBase, ArgsDict
 
 logger = get_logger(__name__)
@@ -106,7 +108,12 @@ PresenceT = Tuple[
     Dict[str, Set[OccIDT]],
     Dict[LsidT, Tuple[ClassifIDT, WoRMSBO]],
 ]
+# EML associatedParty roles, from the GBIF vocabulary https://rs.gbif.org/vocabulary/gbif/agentRole
 ROLE_FOR_ASSOCIATE = "originator"
+# "an agent who is responsible for/takes care of the dataset": the organization providing the institutionCode
+ROLE_FOR_CUSTODIAN = "custodianSteward"
+# "involved in the publishing or distribution chain of the dataset": the organization hosting EcoTaxa
+ROLE_FOR_DISTRIBUTOR = "distributor"
 
 
 def get_scientific_name_id(worms) -> str:
@@ -420,6 +427,23 @@ class DarwinCoreExport(JobServiceBase):
         return EMLPerson(organizationName=an_org.name)
 
     @staticmethod
+    def split_person_name(full_name: Optional[str]) -> Tuple[Optional[str], str]:
+        """
+        The given name and surname from a stored "given name surname", capitalized. A single word is the
+        surname, EML individualName requires it, the given name is optional. "" surname for no name.
+        e.g. "JEAN DUPONT" -> ("Jean", "Dupont"), "Jean de la Fontaine" -> ("Jean", "De La Fontaine"),
+        "Dupont" -> (None, "Dupont")
+        """
+        words = (full_name or "").split()
+        if len(words) == 0:
+            return None, ""
+        if len(words) == 1:
+            return None, DarwinCoreExport.capitalize_name(words[0])
+        return DarwinCoreExport.capitalize_name(
+            words[0]
+        ), DarwinCoreExport.capitalize_name(" ".join(words[1:]))
+
+    @staticmethod
     def capitalize_name(name: str) -> str:
         """
         e.g. JEAN -> Jean
@@ -448,8 +472,8 @@ class DarwinCoreExport(JobServiceBase):
                 "%s user '%s' has no organization." % (for_messages, user.name)
             )
         else:
-            orgacr = CollectionBO.get_institution_code(user.organisation.strip())
-            if orgacr == "?":
+            orgacr = CollectionBO.acronym_in_name(user.organisation.strip())
+            if orgacr is None:
                 warnings.append(
                     "Cannot determine short organization from %s org: '%s' (need at least a - or () )."
                     % (for_messages, user.organisation)
@@ -460,22 +484,13 @@ class DarwinCoreExport(JobServiceBase):
             orgname = user.organisation.strip().split("-")[:-1]
             orgname = [o.strip() for o in orgname]
             organization = " - ".join(orgname)
-            if orgacr != "?":
+            if orgacr is not None:
                 organization += " (" + orgacr.strip() + ")"
         # TODO: Organization should fit from https://edmo.seadatanet.org/search
 
-        try:
-            # Try to get name+sur_name from stored value
-            name, sur_name = user.name.strip().split(" ", 1)
-        except ZeroDivisionError:
-            problems.append(
-                "Cannot determine name+surname from %s name: %s."
-                % (for_messages, user.name)
-            )
-        else:
-            name, sur_name = DarwinCoreExport.capitalize_name(
-                name
-            ), DarwinCoreExport.capitalize_name(sur_name)
+        name, sur_name = DarwinCoreExport.split_person_name(user.name)
+        if sur_name == "":
+            problems.append("No name for %s." % for_messages)
         try:
             country = countries_by_name[user.country]
         except KeyError:
@@ -586,13 +601,14 @@ class DarwinCoreExport(JobServiceBase):
             else:
                 person_from_org = self.organisation_to_eml_person(an_associate)
                 role = ROLE_FOR_ASSOCIATE
-                if an_associate == self.the_collection.code_provider_org:
-                    role = "custody"
+                if an_associate == self.the_collection.code_provider_organization:
+                    role = ROLE_FOR_CUSTODIAN
                 associates.append(
                     self.eml_person_to_associated_person(person_from_org, role)
                 )
-        # TODO if needed
-        # EMLAssociatedPerson = EMLPerson + specific role
+        distributor = self.distributor()
+        if distributor is not None:
+            associates.append(distributor)
         if len(creators) == 0:
             self.errors.append(
                 "No valid data creator (user or organisation) found for EML metadata."
@@ -745,9 +761,38 @@ class DarwinCoreExport(JobServiceBase):
             additionalMetadata=meta_plus,
             informationUrl=info_url,
         )
-        return ret, self.the_collection.get_institution_code(
-            str(self.the_collection.code_provider_org)
+        return ret, self.institution_code()
+
+    @staticmethod
+    def distributor() -> Optional[EMLAssociatedPerson]:
+        """The organization hosting this EcoTaxa instance, if configured, as distributor of the dataset."""
+        config = Config()
+        name = config.get_dwca_distributor()
+        if name is None:
+            return None
+        return EMLAssociatedPerson(
+            organizationName=name,
+            onlineUrl=config.get_server_url(),
+            role=ROLE_FOR_DISTRIBUTOR,
         )
+
+    def institution_code(self) -> str:
+        """
+        The institutionCode of the events: of the collection organization providing it, see institution_code.
+        """
+        org = self.the_collection.code_provider_organization
+        if org is None:
+            self.warnings.append(
+                "No organization provides the institutionCode, it is left empty."
+            )
+            return ""
+        code, source = institution_code(org)
+        if source == InstitutionCodeSource.full_name:
+            self.warnings.append(
+                "No acronym found for organization '%s' (EDMO, ROR, name), institutionCode is its full name."
+                % org.name
+            )
+        return code
 
     def get_taxo_coverage(self) -> List[EMLTaxonomicClassification]:
         """

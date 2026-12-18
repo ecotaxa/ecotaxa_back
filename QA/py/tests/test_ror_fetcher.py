@@ -123,3 +123,19 @@ def test_unreachable_gives_nothing(mock_session):
     mock_session.get.side_effect = requests.ConnectionError("down")
     assert RORFetcher.search("sorbonne") == []
     assert RORFetcher.get_by_id("02en5vm52") is None
+
+
+def test_get_acronym(mock_session):
+    mock_session.get.return_value = _response(json=SORBONNE)
+    assert RORFetcher.get_acronym("02en5vm52") == "SU"
+    assert mock_session.get.call_args.args == (RORFetcher.API_URL + "/02en5vm52",)
+
+
+def test_get_acronym_none(mock_session):
+    # none in the record
+    mock_session.get.return_value = _response(json=PARIS)
+    assert RORFetcher.get_acronym("05f82e368") is None
+    # not a ROR id: not even asked
+    mock_session.get.reset_mock()
+    assert RORFetcher.get_acronym("not-an-id") is None
+    mock_session.get.assert_not_called()

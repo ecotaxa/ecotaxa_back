@@ -123,6 +123,8 @@ class ConfigKey(StrEnum):
     NO_TIME_LOG = "NO_TIME_LOG"
     # Admin features
     ENABLE_TECH_IMPORT = "ENABLE_TECH_IMPORT"
+    # Darwin Core export
+    DWCA_DISTRIBUTOR = "DWCA_DISTRIBUTOR"
 
 
 class Config(object):
@@ -356,6 +358,19 @@ class Config(object):
             "yes",
             "on",
         )
+
+    def get_dwca_distributor(self) -> Optional[str]:
+        """
+        The name of the organization hosting this EcoTaxa instance, credited in the EML of Darwin Core exports
+        as associated party with role 'distributor'. None or empty: not credited.
+        """
+        val = self._get(ConfigKey.DWCA_DISTRIBUTOR)
+        return val.strip() if val and val.strip() else None
+
+    def get_server_url(self) -> Optional[str]:
+        """The URL of the front, if configured."""
+        val = self._get(ConfigKey.SERVERURL)
+        return val.strip() if val and val.strip() else None
 
     def get_enable_tech_import(self) -> bool:
         """

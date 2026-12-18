@@ -215,3 +215,28 @@ def test_get_session_and_invalidate_thread_safe(mocker):
 
     assert EDMOFetcher.the_session is None
     created_sessions[0].close.assert_called_once()
+
+
+def _acronym(value):
+    return {"acronym": {"type": "literal", "value": value}}
+
+
+def test_get_acronym(mock_session):
+    # the shortest one when several, blanks ignored
+    mock_session.get.return_value = _response(
+        bindings=[_acronym(" IFREMER / DYNECO"), _acronym("Ifremer "), _acronym(" ")]
+    )
+    assert EDMOFetcher.get_acronym(486) == "Ifremer"
+    sparql = mock_session.get.call_args.kwargs["params"]["query"]
+    assert "<https://edmo.seadatanet.org/report/486>" in sparql
+    assert "skos/core#altName" in sparql
+
+
+def test_get_acronym_none(mocker, mock_session):
+    # no acronym for this organization
+    mock_session.get.return_value = _response(bindings=[])
+    assert EDMOFetcher.get_acronym(4962) is None
+    # EDMO unavailable
+    mocker.patch.object(EDMOFetcher, "invalidate_session")
+    mock_session.get.return_value = _response(status_code=500)
+    assert EDMOFetcher.get_acronym(4962) is None

@@ -78,6 +78,8 @@ class CollectionBO(object):
         self.creator_organisations: List[Organization] = []
         self.associate_organisations: List[Organization] = []
         self.code_provider_org: Optional[str] = None
+        # the organization providing the institutionCode
+        self.code_provider_organization: Optional[Organization] = None
         self.display_order: Dict[str, Any] = {creators_key: [], associates_key: []}
         self.is_private: bool = (
             len(
@@ -215,6 +217,7 @@ class CollectionBO(object):
                 )
             if an_org_and_role.role == provider:
                 self.code_provider_org = an_org_and_role.organization.name
+                self.code_provider_organization = an_org_and_role.organization
             else:
                 by_role_org[an_org_and_role.role].append(an_org_and_role.organization)
 
@@ -574,9 +577,9 @@ class CollectionBO(object):
         return can_manage is not None
 
     @staticmethod
-    def get_institution_code(institution_name: str) -> str:
+    def acronym_in_name(institution_name: str) -> Optional[str]:
         """
-        Conventionally, institution code is the first (sent via API) creator org short name.
+        The acronym at the end of an organization name, if any.
         e.g. Institut de la Mer de Villefranche - (IMEV) -> IMEV  or Institut de la Mer de Villefranche - IMEV -> IMEV
         """
         found = CODE_RE.findall(str(institution_name))
@@ -584,10 +587,10 @@ class CollectionBO(object):
             return found[0]
         else:
             found = str(institution_name).split("-")
-            if len(found) > 1:
+            if len(found) > 1 and found[-1].strip() != "":
                 return found[-1].strip()
             else:
-                return "?"
+                return None
 
     def homonym_samples(self, ro_session: Session) -> Set[SampleOrigIDT]:
         """
