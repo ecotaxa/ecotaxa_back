@@ -5,6 +5,7 @@ from starlette import status
 
 from API_operations.CRUD.ObjectParents import SamplesService
 from BO.DataLicense import AccessLevelEnum
+from BO.Sample import SampleMapPoints
 from DB.Sample import Sample
 from DB.helpers.ORM import select
 from tests.credentials import ADMIN_AUTH, ADMIN_USER_ID, USER_AUTH
@@ -83,6 +84,7 @@ def test_map_points_every_sample_or_grouped(fastapi):
         "sample_id": nice1,
         "project_ids": [prj1],
         "orig_id": names[nice1],
+        "random_samples": None,
     }
     assert by_id[nice3]["project_ids"] == [prj2]
     # Over the threshold: grouped in cells of 1 degree, at the mean position of their samples
@@ -96,9 +98,9 @@ def test_map_points_every_sample_or_grouped(fastapi):
     # a group has no name, a cell with a single sample has its one
     assert nice["orig_id"] is None
     assert nice["project_ids"] == sorted([prj1, prj2])
-    # rounded to 4 decimals
-    assert nice["lat"] == round((43.12 + 43.14 + 43.11) / 3, 4)
-    assert nice["lon"] == round((7.31 + 7.34 + 7.29) / 3, 4)
+    # rounded to 0.001 degree
+    assert nice["lat"] == round((43.12 + 43.14 + 43.11) / 3, 3)
+    assert nice["lon"] == round((7.31 + 7.34 + 7.29) / 3, 3)
     assert by_id[far] == {
         "lat": -10.0,
         "lon": 170.0,
@@ -107,6 +109,7 @@ def test_map_points_every_sample_or_grouped(fastapi):
         "sample_id": far,
         "project_ids": [prjs[2]],
         "orig_id": names[far],
+        "random_samples": None,
     }
     # Coarser cells: the samples of different cells stay apart
     rsp = _points(fastapi, prjs, max_samples=0, cell_size=90)
@@ -126,21 +129,65 @@ def test_map_points_every_sample_or_grouped(fastapi):
 
 def test_map_points_precision(fastapi):
     prjs = [do_test_import(fastapi, "Map points precision")]
-    # 2 samples 0.00004 degree apart
-    _place_samples(prjs[0], [(43.123456, 7.654321), (43.123496, 7.654361)])
-    # Every sample: positions rounded to 4 decimals by default, to the asked number else
+    # 2 samples 0.0004 / 0.0003 degree apart
+    _place_samples(prjs[0], [(43.12345, 7.6543), (43.12385, 7.6546)])
+    # Every sample: positions rounded to 0.001 degree by default, to the asked step else
     rsp = _points(fastapi, prjs, max_samples=2000)
     assert sorted((pt["lat"], pt["lon"]) for pt in rsp.json()) == [
-        (43.1235, 7.6543),
-        (43.1235, 7.6544),
+        (43.123, 7.654),
+        (43.124, 7.655),
     ]
-    rsp = _points(fastapi, prjs, max_samples=2000, precision=2)
+    rsp = _points(fastapi, prjs, max_samples=2000, geographic_precision=0.01)
     assert [(pt["lat"], pt["lon"]) for pt in rsp.json()] == [(43.12, 7.65)] * 2
-    # Grouped: cells not finer than 10^-4 degree, the 2 samples share one
+    # A step which is not a power of 10
+    rsp = _points(fastapi, prjs, max_samples=2000, geographic_precision=0.05)
+    assert [(pt["lat"], pt["lon"]) for pt in rsp.json()] == [(43.1, 7.65)] * 2
+    # Grouped: cells not finer than 0.001 degree, the 2 samples share one
     rsp = _points(fastapi, prjs, max_samples=0, cell_size=0.00001)
     pts = rsp.json()
     assert [pt["nb_samples"] for pt in pts] == [2]
-    assert (pts[0]["lat"], pts[0]["lon"]) == (43.1235, 7.6543)
+    assert (pts[0]["lat"], pts[0]["lon"]) == (43.124, 7.654)
+
+
+def test_map_points_group_same_place(fastapi, monkeypatch):
+    prjs = [do_test_import(fastapi, "Map points pile %d" % i) for i in range(2)]
+    # samples of 2 projects at the same place, one of them own, and one elsewhere
+    ids1 = _place_samples(prjs[0], [(20.0, 30.0), (20.0, 30.0)])
+    ids2 = _place_samples(prjs[1], [(20.0, 30.0), (21.0, 30.0)])
+    own = {"own_project_ids": str(prjs[0])}
+    # By default each one apart, at the rounded position
+    rsp = _points(fastapi, prjs, max_samples=2000, **own)
+    pts = rsp.json()
+    assert sorted(pt["sample_id"] for pt in pts) == sorted(ids1 + ids2)
+    assert all(pt["nb_samples"] == 1 and pt["orig_id"] for pt in pts)
+    assert all(pt["random_samples"] is None for pt in pts)
+    assert sum(pt["nb_own"] for pt in pts) == 2
+    # Grouped: one point of the pile, with some of its samples drawn at random, 2 of 3 here
+    monkeypatch.setattr(SampleMapPoints, "PILE_DRAW", 2)
+    rsp = _points(fastapi, prjs, max_samples=2000, group=True, **own)
+    assert rsp.status_code == status.HTTP_200_OK
+    by_id = {pt["sample_id"]: pt for pt in rsp.json()}
+    assert sorted(by_id) == sorted([min(ids1 + ids2[:1]), ids2[1]])
+    pile = by_id[min(ids1 + ids2[:1])]
+    assert (pile["lat"], pile["lon"], pile["nb_samples"], pile["nb_own"]) == (20.0, 30.0, 3, 2)
+    assert pile["project_ids"] == sorted(prjs)
+    assert pile["orig_id"] is None
+    drawn = pile["random_samples"]
+    assert len(drawn) == 2
+    assert set(pt["sample_id"] for pt in drawn) < set(ids1 + ids2[:1])
+    for pt in drawn:
+        assert (pt["lat"], pt["lon"], pt["nb_samples"]) == (20.0, 30.0, 1)
+        assert pt["orig_id"] and len(pt["project_ids"]) == 1
+        assert pt["nb_own"] == (1 if pt["project_ids"] == [prjs[0]] else 0)
+    # alone at its place: its name, nothing drawn
+    assert by_id[ids2[1]]["nb_samples"] == 1
+    assert by_id[ids2[1]]["orig_id"] is not None
+    assert by_id[ids2[1]]["random_samples"] is None
+    # grouped in cells beyond max_samples, whatever
+    rsp = _points(fastapi, prjs, max_samples=0, group=True)
+    pts = rsp.json()
+    assert sorted(pt["nb_samples"] for pt in pts) == [1, 3]
+    assert all(pt["random_samples"] is None for pt in pts)
 
 
 def test_map_points_own_samples_counted_apart(fastapi):
@@ -209,8 +256,10 @@ def test_map_points_rights_and_params(fastapi):
         {"cell_size": -1},
         {"cell_size": 181},
         {"max_samples": -1},
-        {"precision": -1},
-        {"precision": 5},
+        {"geographic_precision": 0},
+        {"geographic_precision": -1},
+        {"geographic_precision": 0.0009},
+        {"geographic_precision": 11},
     ):
         rsp = _points(fastapi, [public], USER_AUTH, **bad)
         assert rsp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, bad

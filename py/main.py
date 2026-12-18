@@ -2411,10 +2411,11 @@ def samples_map_points(
     **Located samples of projects, for a map.**
 
     Samples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,
-    every sample is returned with `nb_samples` 1. Beyond, they are grouped in the cells of a latitude/longitude
+    every sample is returned with `nb_samples` 1; with `group`, the samples at the same (rounded) position are one
+    point, 40 of them drawn at random in `random_samples`. Beyond, they are grouped in the cells of a latitude/longitude
     grid of `cell_size` degrees: one point per cell, at the mean position of its samples, with their number,
     the lowest sample id and the projects. `nb_own` counts, among them, the samples of `own_project_ids`.
-    Positions are rounded to `precision` decimals, and the cells are never finer than 10^-`precision` degrees.
+    Positions are rounded to multiples of `geographic_precision` degrees, and the cells are never finer than it.
     """
     with SamplesService() as sce:
         proj_ids = _split_num_list(req.project_ids)
@@ -2428,8 +2429,9 @@ def samples_map_points(
                 req.east,
                 req.max_samples,
                 req.cell_size,
-                req.precision,
+                req.geographic_precision,
                 _split_num_list(req.own_project_ids or ""),
+                req.group,
             )
         return [SampleMapPointModel.model_validate(pt) for pt in points]
 

@@ -849,13 +849,19 @@ class SampleMapPointsReq(BaseModel):
         description="Size in degrees of the latitude/longitude cells of the grid, when grouped. "
         "The cells are aligned on multiples of it.",
     )
-    precision: int = Field(
-        default=4,
-        ge=0,
-        le=4,
-        title="Precision",
-        description="Number of decimals of the positions: they are rounded to it, and the grouping cells are "
-        "never finer than 10^-precision degrees.",
+    geographic_precision: float = Field(
+        default=0.001,
+        ge=0.001,
+        le=10,
+        title="Geographic precision",
+        description="In degrees: the positions are rounded to multiples of it, and the grouping cells are "
+        "never finer than it.",
+    )
+    group: bool = Field(
+        default=False,
+        title="Group",
+        description="When every sample is returned, the ones at the same rounded position are one point, "
+        "with 40 of them drawn at random in random_samples, to spread them on a map.",
     )
 
 
@@ -880,6 +886,11 @@ class SampleMapPointModel(BaseModel):
         default=None,
         title="Original id",
         description="The name of the sample when the point is a single one, else none.",
+    )
+    random_samples: Optional[List["SampleMapPointModel"]] = Field(
+        default=None,
+        title="Random samples",
+        description="With group, for the samples at the same position: 40 of them drawn at random, one by one.",
     )
 
 

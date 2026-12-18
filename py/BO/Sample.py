@@ -131,6 +131,8 @@ class SampleMapPoint:
     nb_own: int = 0
     # the name of the sample when the point is a single one
     orig_id: Optional[str] = None
+    # grouped samples at the same position: some of them drawn at random, one by one
+    random_samples: Optional[List["SampleMapPoint"]] = None
 
 
 class SampleMapPoints(object):
@@ -183,34 +185,47 @@ class SampleMapPoints(object):
         return " AND ".join(conds), params
 
     def points(
-        self, max_samples: int, cell_size: float, precision: int = 4
+        self,
+        max_samples: int,
+        cell_size: float,
+        geographic_precision: float = 0.001,
+        group: bool = False,
     ) -> List[SampleMapPoint]:
         """
         Every sample if they are at most max_samples, else one point per cell of a lat/lon grid of cell_size
         degrees, aligned on its multiples: at the mean position of its samples, with their number, the lowest
         sample id and their projects. A point of a single sample has its name.
-        Positions are rounded to precision decimals, the cells are never finer than 10^-precision degrees.
+        Every sample, group: the samples at the same rounded position are one point, with PILE_DRAW of them
+        drawn at random, one by one, to spread them on a map.
+        Positions are rounded to multiples of geographic_precision degrees, the cells are never finer than it.
         """
         if len(self.prj_ids) == 0:
             return []
         where, params = self._where()
         params["own"] = list(self.own_ids)
-        params["prec"] = precision
+        params["prec"] = geographic_precision
         nb = self._session.execute(
             text("SELECT count(*) FROM samples WHERE " + where), params
         ).scalar_one()
+        if nb <= max_samples and group:
+            return self._piles(where, params)
         if nb <= max_samples:
             sql = (
-                "SELECT round(latitude::numeric, :prec)::float8, round(longitude::numeric, :prec)::float8,"
-                "       1, sampleid, ARRAY[projid],"
-                "       (projid = ANY(:own))::int, orig_id"
+                "SELECT "
+                + _rounded("latitude")
+                + ", "
+                + _rounded("longitude")
+                + ", 1, sampleid, ARRAY[projid], (projid = ANY(:own))::int, orig_id"
                 "  FROM samples WHERE " + where + " ORDER BY sampleid"
             )
         else:
-            params["cell"] = max(cell_size, 10.0 ** -precision)
+            params["cell"] = max(cell_size, geographic_precision)
             sql = (
-                "SELECT round(avg(latitude)::numeric, :prec)::float8, round(avg(longitude)::numeric, :prec)::float8,"
-                "       count(*), min(sampleid),"
+                "SELECT "
+                + _rounded("avg(latitude)")
+                + ", "
+                + _rounded("avg(longitude)")
+                + ", count(*), min(sampleid),"
                 "       array_agg(DISTINCT projid ORDER BY projid),"
                 "       count(*) FILTER (WHERE projid = ANY(:own)),"
                 "       CASE WHEN count(*) = 1 THEN min(orig_id) END"
@@ -218,7 +233,50 @@ class SampleMapPoints(object):
                 + where
                 + " GROUP BY floor(latitude / :cell), floor(longitude / :cell) ORDER BY 4"
             )
-        res = self._session.execute(text(sql), params)
+        return self._to_points(self._session.execute(text(sql), params))
+
+    # the samples drawn at random in a pile of samples at the same position
+    PILE_DRAW = 40
+
+    def _piles(self, where: str, params: Dict[str, Any]) -> List[SampleMapPoint]:
+        """One point per rounded position, the points of several samples with PILE_DRAW of them drawn at random."""
+        positions = (
+            "SELECT "
+            + _rounded("latitude")
+            + " AS lat, "
+            + _rounded("longitude")
+            + " AS lon, sampleid, projid, orig_id FROM samples WHERE "
+            + where
+        )
+        sql = (
+            "SELECT lat, lon, count(*), min(sampleid),"
+            "       array_agg(DISTINCT projid ORDER BY projid),"
+            "       count(*) FILTER (WHERE projid = ANY(:own)),"
+            "       CASE WHEN count(*) = 1 THEN min(orig_id) END"
+            "  FROM (" + positions + ") pos GROUP BY lat, lon ORDER BY 4"
+        )
+        points = self._to_points(self._session.execute(text(sql), params))
+        piles = {(pt.lat, pt.lon): pt for pt in points if pt.nb_samples > 1}
+        if not piles:
+            return points
+        params["draw"] = self.PILE_DRAW
+        sql = (
+            "SELECT lat, lon, 1, sampleid, ARRAY[projid], (projid = ANY(:own))::int, orig_id"
+            "  FROM (SELECT pos.*,"
+            "               row_number() OVER (PARTITION BY lat, lon ORDER BY random()) AS rank,"
+            "               count(*) OVER (PARTITION BY lat, lon) AS nb"
+            "          FROM (" + positions + ") pos) ranked"
+            " WHERE nb > 1 AND rank <= :draw ORDER BY sampleid"
+        )
+        for drawn in self._to_points(self._session.execute(text(sql), params)):
+            pile = piles[(drawn.lat, drawn.lon)]
+            if pile.random_samples is None:
+                pile.random_samples = []
+            pile.random_samples.append(drawn)
+        return points
+
+    @staticmethod
+    def _to_points(res) -> List[SampleMapPoint]:
         return [
             SampleMapPoint(
                 lat=lat,
@@ -231,6 +289,14 @@ class SampleMapPoints(object):
             )
             for lat, lon, cnt, sid, prjs, own, name in res
         ]
+
+
+def _rounded(expr: str) -> str:
+    """The SQL expression rounded to a multiple of :prec, exact in numeric."""
+    return (
+        "(round((%s)::numeric / CAST(:prec AS numeric)) * CAST(:prec AS numeric))::float8"
+        % expr
+    )
 
 
 class EnumeratedSampleSet(MappedTable):

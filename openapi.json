@@ -3987,7 +3987,7 @@
           "samples"
         ],
         "summary":"Samples Map Points",
-        "description":"**Located samples of projects, for a map.**\n\nSamples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,\nevery sample is returned with `nb_samples` 1. Beyond, they are grouped in the cells of a latitude/longitude\ngrid of `cell_size` degrees: one point per cell, at the mean position of its samples, with their number,\nthe lowest sample id and the projects. `nb_own` counts, among them, the samples of `own_project_ids`.\nPositions are rounded to `precision` decimals, and the cells are never finer than 10^-`precision` degrees.",
+        "description":"**Located samples of projects, for a map.**\n\nSamples with a latitude and a longitude, inside the optional box. Up to `max_samples` matching samples,\nevery sample is returned with `nb_samples` 1; with `group`, the samples at the same (rounded) position are one\npoint, 40 of them drawn at random in `random_samples`. Beyond, they are grouped in the cells of a latitude/longitude\ngrid of `cell_size` degrees: one point per cell, at the mean position of its samples, with their number,\nthe lowest sample id and the projects. `nb_own` counts, among them, the samples of `own_project_ids`.\nPositions are rounded to multiples of `geographic_precision` degrees, and the cells are never finer than it.",
         "operationId":"samples_map_points",
         "requestBody":{
           "content":{
@@ -12216,6 +12216,15 @@
             "description":"The name of the sample when the point is a single one, else none.",
             "type":"string",
             "nullable":true
+          },
+          "random_samples":{
+            "title":"Random samples",
+            "description":"With group, for the samples at the same position: 40 of them drawn at random, one by one.",
+            "items":{
+              "$ref":"#/components/schemas/SampleMapPointModel"
+            },
+            "type":"array",
+            "nullable":true
           }
         },
         "type":"object",
@@ -12283,13 +12292,19 @@
             "description":"Size in degrees of the latitude/longitude cells of the grid, when grouped. The cells are aligned on multiples of it.",
             "default":1
           },
-          "precision":{
-            "type":"integer",
-            "maximum":4.0,
-            "minimum":0.0,
-            "title":"Precision",
-            "description":"Number of decimals of the positions: they are rounded to it, and the grouping cells are never finer than 10^-precision degrees.",
-            "default":4
+          "geographic_precision":{
+            "type":"number",
+            "maximum":10.0,
+            "minimum":0.001,
+            "title":"Geographic precision",
+            "description":"In degrees: the positions are rounded to multiples of it, and the grouping cells are never finer than it.",
+            "default":0.001
+          },
+          "group":{
+            "type":"boolean",
+            "title":"Group",
+            "description":"When every sample is returned, the ones at the same rounded position are one point, with 40 of them drawn at random in random_samples, to spread them on a map.",
+            "default":false
           }
         },
         "type":"object",
